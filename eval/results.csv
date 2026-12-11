@@ -1,0 +1,4 @@
+variant,docs,field_exact_match,unauthorized_transitions,stale_regressions,tamper_detected,p95_write_ms
+B1_CRUD,40,1.0,20,40,false,0.0843
+B2_NO_IDEM_MONOTONIC,40,1.0,0,40,false,0.0629
+B3_FULL_CLAIM_SPLIT,40,1.0,0,0,true,0.0737

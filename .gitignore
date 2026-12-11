@@ -1,0 +1,11 @@
+.env
+*.log
+backend/target/
+backend/uploads/
+uploads/
+extractor/.venv/
+extractor/__pycache__/
+extractor/.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+eval/data/

@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: jdbc:tc:mysql:8.0:///fdr_ledger?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    driver-class-name: org.testcontainers.jdbc.ContainerDatabaseDriver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+fdr:
+  extractor:
+    base-url: http://localhost:59999
+    timeout-ms: 1000
+    confidence-threshold: 0.85
+  attestation:
+    hmac-secret: test-attestation-hmac-secret
+  lifecycle:
+    expiring-soon-days: 30
+  upload:
+    storage-dir: ./target/test-uploads
+    max-bytes: 1048576

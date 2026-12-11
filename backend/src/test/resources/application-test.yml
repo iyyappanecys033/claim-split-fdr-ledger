@@ -1,0 +1,24 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:fdr_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+fdr:
+  extractor:
+    base-url: http://localhost:59999
+    timeout-ms: 500
+    confidence-threshold: 0.85
+  attestation:
+    hmac-secret: test-attestation-hmac-secret
+  lifecycle:
+    expiring-soon-days: 30
+  upload:
+    storage-dir: ./target/test-uploads
+    max-bytes: 1048576

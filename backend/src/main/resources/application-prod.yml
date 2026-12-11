@@ -1,0 +1,35 @@
+server:
+  shutdown: graceful
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+fdr:
+  auth:
+    demo-enabled: ${DEMO_AUTH_ENABLED:false}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  extractor:
+    base-url: ${EXTRACTOR_BASE_URL}
+    timeout-ms: 4000
+  attestation:
+    hmac-secret: ${ATTESTATION_HMAC_SECRET}
