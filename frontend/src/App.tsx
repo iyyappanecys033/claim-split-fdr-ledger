@@ -139,7 +139,7 @@ export default function App() {
       <header className="max-w-7xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-white">
-            Claim-Split FDR Ledger <span className="text-sky-400 text-sm font-mono">(SIH26265)</span>
+            Claim-Split FDR Ledger
           </h1>
           <p className="text-xs text-slate-400">
             DB-backed RBAC &amp; Multi-Tenant ABAC • Claim-Attestation Trust Boundary
