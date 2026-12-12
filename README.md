@@ -1,4 +1,4 @@
-# Claim-Split FDR Ledger (SIH26265)
+# Claim-Split FDR Ledger 
 
 An institutional Fixed Deposit Receipt (FDR) governance platform that strictly separates **untrusted institution-submitted claims and OCR drafts** from **independently authenticated bank attestations, release evidence, and tamper-evident regulatory decisions**.
 
