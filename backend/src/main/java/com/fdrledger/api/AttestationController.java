@@ -19,9 +19,10 @@ public class AttestationController {
     @PostMapping
     public AttestationResponse ingest(
             @Valid @RequestBody AttestationRequest request,
+            @RequestHeader(value = "X-Bank-Key-Id", required = false) String bankKeyId,
             @RequestHeader(value = "X-Attestation-Signature", required = false) String signature,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey
     ) {
-        return attestationService.ingest(request, signature, idempotencyKey);
+        return attestationService.ingest(request, bankKeyId, signature, idempotencyKey);
     }
 }

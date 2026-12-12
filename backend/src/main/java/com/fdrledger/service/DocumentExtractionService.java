@@ -12,12 +12,16 @@ import com.fdrledger.domain.service.CanonicalJsonService;
 import com.fdrledger.domain.service.UploadValidator;
 import com.fdrledger.persistence.entity.FdrInstrumentEntity;
 import com.fdrledger.persistence.repository.FdrInstrumentRepository;
+import com.fdrledger.security.AuthenticatedPrincipal;
+import com.fdrledger.security.TenantAccessService;
+import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
@@ -44,6 +48,7 @@ public class DocumentExtractionService {
     private final CanonicalJsonService canonicalJsonService;
     private final RestClient extractorRestClient;
     private final AppProperties properties;
+    private final TenantAccessService tenantAccessService;
 
     public DocumentExtractionService(
             FdrInstrumentRepository instrumentRepository,
@@ -51,7 +56,8 @@ public class DocumentExtractionService {
             UploadValidator uploadValidator,
             CanonicalJsonService canonicalJsonService,
             RestClient extractorRestClient,
-            AppProperties properties
+            AppProperties properties,
+            TenantAccessService tenantAccessService
     ) {
         this.instrumentRepository = instrumentRepository;
         this.fdrService = fdrService;
@@ -59,14 +65,22 @@ public class DocumentExtractionService {
         this.canonicalJsonService = canonicalJsonService;
         this.extractorRestClient = extractorRestClient;
         this.properties = properties;
+        this.tenantAccessService = tenantAccessService;
     }
 
+    @PreAuthorize("@authz.hasPermission('FDR_SUBMIT')")
     @Transactional
-    public DocumentUploadResponse handleUpload(Long instrumentId, MultipartFile file, ActorContext actor) {
-        if (actor == null || actor.role() != Role.INSTITUTION_USER) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "Forbidden", "Document upload requires INSTITUTION_USER");
+    public DocumentUploadResponse handleUpload(Long instrumentId, MultipartFile file, ActorContext actor, HttpSession session) {
+        AuthenticatedPrincipal principal = tenantAccessService.currentPrincipalOrNull();
+        FdrInstrumentEntity instrument;
+        if (principal != null) {
+            instrument = tenantAccessService.findInstrumentInScopeOrThrow(instrumentId, principal, session);
+        } else {
+            if (actor == null || actor.role() != Role.INSTITUTION_USER) {
+                throw new DomainException(HttpStatus.FORBIDDEN, "Forbidden", "Document upload requires INSTITUTION_USER");
+            }
+            instrument = fdrService.findInstrumentOrThrow(instrumentId);
         }
-        FdrInstrumentEntity instrument = fdrService.findInstrumentOrThrow(instrumentId);
         byte[] bytes;
         try {
             bytes = file.getBytes();

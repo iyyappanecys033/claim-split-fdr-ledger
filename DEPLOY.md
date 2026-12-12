@@ -5,10 +5,12 @@ Copy `.env.example` to `.env` (never commit `.env`):
 ```bash
 cp .env.example .env
 openssl rand -hex 32   # paste into ATTESTATION_HMAC_SECRET
+openssl rand -base64 32 # paste into MFA_ENCRYPTION_KEY_B64
 ```
 Required variables in `prod`:
 - `DB_URL`, `DB_USER`, `DB_PASSWORD`, `MYSQL_ROOT_PASSWORD`
 - `ATTESTATION_HMAC_SECRET` (>= 32 bytes; `ProdSecurityValidator` fails startup on weak/dev values)
+- `MFA_ENCRYPTION_KEY_B64` (base64-encoded 32-byte AES-256-GCM key for TOTP & bank verifier secrets)
 - `EXTRACTOR_BASE_URL` (`http://extractor:8001` on internal Docker network)
 - `CORS_ALLOWED_ORIGINS` (e.g. `https://fdr.example.org`)
 - `DEMO_AUTH_ENABLED` (`false` in prod; header auth is demo-only, not SSO/JWT; set `true` only for staged demos)
@@ -36,7 +38,7 @@ BASE_URL=http://localhost:8080 ATTESTATION_HMAC_SECRET=<your-secret> bash script
 Smoke instruments are tagged with `SMOKE-*` for easy identification.
 
 ## 5. Rollback Rule
-Flyway migrations (`V1__init.sql`, `V2__ledger_head.sql`) are **forward-only**. Before rolling back the backend image across a schema change, take and restore a MySQL snapshot rather than running down-migrations.
+Flyway migrations (`V1`–`V9`) are **forward-only**. Before rolling back the backend image across a schema change, take and restore a MySQL snapshot rather than running down-migrations.
 
 ## 6. Evaluation Note (`eval/`)
 `eval/run_eval.py` runs `B1_CRUD` and `B2_NO_IDEM_MONOTONIC` as **simulated** baselines in Python; `p95_write_ms` reflects in-memory Python loop timing, not MySQL network I/O.

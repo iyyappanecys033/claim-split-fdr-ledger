@@ -13,10 +13,18 @@ public record AppProperties(
         LifecycleProperties lifecycle,
         UploadProperties upload
 ) {
-    public record AuthProperties(boolean demoEnabled) {}
+    public record AuthProperties(
+            boolean demoEnabled,
+            long maxSessionLifetimeSeconds,
+            int maxFailedLoginAttempts,
+            int lockoutMinutes,
+            String mfaEncryptionKeyB64,
+            String mfaEncryptionKeyVersion,
+            boolean bootstrapEnabled
+    ) {}
     public record CorsProperties(List<String> allowedOrigins) {}
     public record ExtractorProperties(String baseUrl, int timeoutMs, double confidenceThreshold) {}
-    public record AttestationProperties(String hmacSecret) {}
+    public record AttestationProperties(String hmacSecret, long maxEvidenceSkewSeconds) {}
     public record LifecycleProperties(int expiringSoonDays) {}
     public record UploadProperties(String storageDir, long maxBytes) {}
 }

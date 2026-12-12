@@ -35,18 +35,13 @@ public class RoleFilter extends OncePerRequestFilter {
             FilterChain filterChain
     ) throws ServletException, IOException {
         String path = request.getRequestURI();
-        if (path.startsWith("/actuator/") || path.equals("/api/attestations")) {
+        if (path.startsWith("/actuator/") || path.equals("/api/attestations") || path.startsWith("/api/auth/")) {
             filterChain.doFilter(request, response);
             return;
         }
 
         if (properties.auth() == null || !properties.auth().demoEnabled()) {
-            response.setStatus(HttpStatus.UNAUTHORIZED.value());
-            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-            response.getWriter().write(
-                    "{\"title\":\"Authentication Required\",\"status\":401,"
-                            + "\"detail\":\"Demo header auth is disabled in prod; configure JWT/SSO or set DEMO_AUTH_ENABLED=true\"}"
-            );
+            filterChain.doFilter(request, response);
             return;
         }
 

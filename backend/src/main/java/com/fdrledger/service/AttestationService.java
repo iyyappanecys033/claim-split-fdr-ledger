@@ -33,6 +33,7 @@ public class AttestationService {
     private final LifecycleStateMachine stateMachine;
     private final AppProperties properties;
     private final ObjectMapper objectMapper;
+    private final BankVerifierService bankVerifierService;
 
     public AttestationService(
             FdrInstrumentRepository instrumentRepository,
@@ -42,7 +43,8 @@ public class AttestationService {
             CanonicalJsonService canonicalJsonService,
             LifecycleStateMachine stateMachine,
             AppProperties properties,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            BankVerifierService bankVerifierService
     ) {
         this.instrumentRepository = instrumentRepository;
         this.attestationRepository = attestationRepository;
@@ -52,18 +54,31 @@ public class AttestationService {
         this.stateMachine = stateMachine;
         this.properties = properties;
         this.objectMapper = objectMapper;
+        this.bankVerifierService = bankVerifierService;
     }
 
     @Transactional
-    public AttestationResponse ingest(AttestationRequest req, String signatureHeader, String idempotencyKey) {
+    public AttestationResponse ingest(
+            AttestationRequest req,
+            String bankKeyId,
+            String signatureHeader,
+            String idempotencyKey
+    ) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "Missing Idempotency-Key", "Idempotency-Key header is required");
         }
 
         String canonicalPayload = canonicalJsonService.toCanonicalJson(req);
-        String secret = properties.attestation().hmacSecret();
-        if (!canonicalJsonService.verifyHmacSha256(secret, canonicalPayload, signatureHeader)) {
-            throw new DomainException(HttpStatus.UNAUTHORIZED, "Invalid Signature", "Attestation HMAC-SHA256 signature verification failed");
+        boolean demoEnabled = properties.auth() != null && properties.auth().demoEnabled();
+        if (bankKeyId != null && !bankKeyId.isBlank()) {
+            bankVerifierService.authenticateSignedPayload(bankKeyId, req.bankCode(), canonicalPayload, signatureHeader);
+        } else if (demoEnabled) {
+            String secret = properties.attestation().hmacSecret();
+            if (!canonicalJsonService.verifyHmacSha256(secret, canonicalPayload, signatureHeader)) {
+                throw new DomainException(HttpStatus.UNAUTHORIZED, "Invalid Signature", "Attestation HMAC-SHA256 signature verification failed");
+            }
+        } else {
+            throw new DomainException(HttpStatus.UNAUTHORIZED, "Unauthorized", "X-Bank-Key-Id header is required");
         }
 
         Optional<FdrAttestationEntity> existingByKey = attestationRepository.findByIdempotencyKey(idempotencyKey.strip());

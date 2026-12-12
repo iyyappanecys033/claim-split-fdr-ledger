@@ -45,5 +45,13 @@ public class ProdSecurityValidator {
         if (FORBIDDEN_SECRETS.contains(trimmed.toLowerCase())) {
             throw new IllegalStateException("ATTESTATION_HMAC_SECRET cannot use a dev/demo default in prod profile");
         }
+        String mfaKey = properties.auth() != null ? properties.auth().mfaEncryptionKeyB64() : null;
+        if (mfaKey == null || mfaKey.isBlank()) {
+            throw new IllegalStateException("MFA_ENCRYPTION_KEY_B64 must be set in prod profile");
+        }
+        byte[] decoded = java.util.Base64.getDecoder().decode(mfaKey.strip());
+        if (decoded.length != 32) {
+            throw new IllegalStateException("MFA_ENCRYPTION_KEY_B64 must decode to 32 bytes (AES-256-GCM)");
+        }
     }
 }

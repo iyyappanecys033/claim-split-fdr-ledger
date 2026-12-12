@@ -34,11 +34,12 @@ class ProdSecurityValidatorTest {
     }
 
     @Test
-    void prodProfileAcceptsStrongRandomHmacSecret() {
+    void prodProfileAcceptsStrongRandomHmacSecretAndMfaKey() {
         contextRunner
                 .withPropertyValues(
                         "spring.profiles.active=prod",
-                        "fdr.attestation.hmac-secret=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                        "fdr.attestation.hmac-secret=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "fdr.auth.mfa-encryption-key-b64=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
                 )
                 .run(context -> {
                     assertThat(context).hasNotFailed();

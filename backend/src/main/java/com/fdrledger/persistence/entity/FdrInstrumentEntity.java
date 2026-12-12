@@ -16,6 +16,9 @@ public class FdrInstrumentEntity {
     @Column(name = "institution_id", nullable = false, length = 64)
     private String institutionId;
 
+    @Column(name = "institution_pk_id", nullable = false)
+    private Long institutionPkId;
+
     @Column(name = "fdr_ref_no", nullable = false, length = 128)
     private String fdrRefNo;
 
@@ -55,6 +58,8 @@ public class FdrInstrumentEntity {
     public Long getId() { return id; }
     public String getInstitutionId() { return institutionId; }
     public void setInstitutionId(String institutionId) { this.institutionId = institutionId; }
+    public Long getInstitutionPkId() { return institutionPkId; }
+    public void setInstitutionPkId(Long institutionPkId) { this.institutionPkId = institutionPkId; }
     public String getFdrRefNo() { return fdrRefNo; }
     public void setFdrRefNo(String fdrRefNo) { this.fdrRefNo = fdrRefNo; }
     public LifecycleState getLifecycleState() { return lifecycleState; }
