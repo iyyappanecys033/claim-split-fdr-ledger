@@ -1,22 +1,60 @@
-import React, { useEffect, useState } from 'react';
-import { decideRelease, requestRelease, submitClaim, uploadDocument } from '../api';
-import type { DemoRole, InstrumentDetail } from '../types';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  decideRelease,
+  listReleaseEvidence,
+  requestRelease,
+  reviewRelease,
+  revokeReleaseEvidence,
+  submitClaim,
+  submitReleaseEvidence,
+  uploadDocument,
+} from '../api';
+import type { RequestAuthContext } from '../api';
+import type { InstrumentDetail, ReleaseEvidenceView } from '../types';
 
 interface Props {
   detail: InstrumentDetail | null;
-  role: DemoRole;
+  authCtx: RequestAuthContext;
+  userRoles: string[];
   onRefresh: () => void;
 }
 
-export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh }) => {
+export const InstrumentDetailPanel: React.FC<Props> = ({
+  detail,
+  authCtx,
+  userRoles,
+  onRefresh,
+}) => {
   const [bankCode, setBankCode] = useState('HDFC');
   const [amountPaise, setAmountPaise] = useState('5000000');
   const [issueDate, setIssueDate] = useState('2026-01-10');
   const [maturityDate, setMaturityDate] = useState('2027-06-10');
   const [file, setFile] = useState<File | null>(null);
   const [releaseReason, setReleaseReason] = useState('Maturity discharge');
+  const [evType, setEvType] = useState('BANK_RELEASE_CONFIRMATION');
+  const [evDigest, setEvDigest] = useState('sha256-bank-discharge-proof');
+  const [evidenceList, setEvidenceList] = useState<ReleaseEvidenceView[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const loadEvidence = useCallback(async (id: number) => {
+    if (authCtx.demoMode) {
+      setEvidenceList([]);
+      return;
+    }
+    try {
+      const list = await listReleaseEvidence(id);
+      setEvidenceList(list);
+    } catch {
+      setEvidenceList([]);
+    }
+  }, [authCtx.demoMode]);
+
+  useEffect(() => {
+    if (detail?.id) {
+      loadEvidence(detail.id);
+    }
+  }, [detail?.id, loadEvidence]);
 
   useEffect(() => {
     if (detail?.latestClaim) {
@@ -66,7 +104,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh
           issueDate: issueDate || null,
           maturityDate,
         },
-        role,
+        authCtx,
       );
       setMessage(`Saved claim version v${saved.claimVersion} (Attested state untouched).`);
       onRefresh();
@@ -81,7 +119,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh
     setError(null);
     setMessage(null);
     try {
-      const res = await uploadDocument(detail.id, file, role);
+      const res = await uploadDocument(detail.id, file, authCtx);
       setMessage(`Uploaded (${res.extractionStatus}). Polling refresh...`);
       onRefresh();
       setTimeout(onRefresh, 1200);
@@ -95,11 +133,57 @@ export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh
     setError(null);
     setMessage(null);
     try {
-      await requestRelease(detail.id, releaseReason, role);
+      await requestRelease(detail.id, releaseReason, authCtx);
       setMessage('Release request recorded.');
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Release request failed');
+    }
+  }
+
+  async function handleReview(decision: 'APPROVED' | 'REJECTED') {
+    if (!detail) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await reviewRelease(detail.id, decision, releaseReason);
+      setMessage(`Independent review recorded: ${decision}.`);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Release review failed');
+    }
+  }
+
+  async function handleSubmitEvidence(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detail) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await submitReleaseEvidence(detail.id, {
+        evidenceType: evType,
+        payloadDigest: evDigest,
+        notes: 'Submitted via BANK_VERIFIER UI',
+      });
+      setMessage('Bank release evidence verified and recorded.');
+      loadEvidence(detail.id);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Evidence submission failed');
+    }
+  }
+
+  async function handleRevokeEvidence(evidenceId: number) {
+    if (!detail) return;
+    setError(null);
+    setMessage(null);
+    try {
+      await revokeReleaseEvidence(detail.id, evidenceId, 'Revoked via UI');
+      setMessage(`Revoked evidence #${evidenceId}.`);
+      loadEvidence(detail.id);
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Evidence revocation failed');
     }
   }
 
@@ -108,7 +192,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh
     setError(null);
     setMessage(null);
     try {
-      await decideRelease(detail.id, decision, releaseReason, role);
+      await decideRelease(detail.id, decision, releaseReason, authCtx);
       setMessage(`Release ${decision.toLowerCase()}.`);
       onRefresh();
     } catch (err) {
@@ -259,16 +343,22 @@ export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh
         </form>
       </div>
 
-      {/* Release controls */}
-      <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3 flex flex-col gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-          Release Gate Controls
-        </h3>
+      {/* Three-Person Release Governance & Bank Evidence */}
+      <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3.5 flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            Three-Person Release Governance (Requester ≠ Reviewer ≠ Approver)
+          </h3>
+          <span className="text-[11px] text-slate-400">
+            Roles: {authCtx.demoMode ? authCtx.demoRole : userRoles.join(', ') || 'None'}
+          </span>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <input
             value={releaseReason}
             onChange={(e) => setReleaseReason(e.target.value)}
-            placeholder="Release reason"
+            placeholder="Governance reason"
             className="flex-1 min-w-48 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
           />
           <button
@@ -276,35 +366,113 @@ export const InstrumentDetailPanel: React.FC<Props> = ({ detail, role, onRefresh
             onClick={handleRequestRelease}
             className="rounded bg-purple-700 hover:bg-purple-600 px-3 py-1.5 text-xs font-medium text-white"
           >
-            Request Release (Institution)
+            1. Request Release
           </button>
+          {!authCtx.demoMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleReview('APPROVED')}
+                className="rounded bg-sky-700 hover:bg-sky-600 px-3 py-1.5 text-xs font-medium text-white"
+              >
+                2. Review Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReview('REJECTED')}
+                className="rounded bg-amber-800 hover:bg-amber-700 px-3 py-1.5 text-xs font-medium text-white"
+              >
+                2. Review Reject
+              </button>
+            </>
+          )}
           <button
             type="button"
-            disabled={!releaseGateOpen || role !== 'REGULATOR_APPROVER'}
+            disabled={!releaseGateOpen || (authCtx.demoMode && authCtx.demoRole !== 'REGULATOR_APPROVER')}
             onClick={() => handleDecision('APPROVED')}
             title={
               !releaseGateOpen
-                ? 'Blocked: requires RELEASE_REQUESTED, valid attestation, and 0 discrepancies'
-                : role !== 'REGULATOR_APPROVER'
-                  ? 'Switch demo role to REGULATOR_APPROVER'
-                  : 'Approve release'
+                ? 'Requires RELEASE_REQUESTED, valid attestation, and 0 discrepancies'
+                : 'Final approve release'
             }
             className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-medium text-white"
           >
-            Approve Release
+            4. Final Approve
           </button>
           <button
             type="button"
-            disabled={role !== 'REGULATOR_APPROVER'}
+            disabled={authCtx.demoMode && authCtx.demoRole !== 'REGULATOR_APPROVER'}
             onClick={() => handleDecision('REJECTED')}
             className="rounded bg-rose-700 hover:bg-rose-600 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-white"
           >
-            Reject Release
+            4. Final Reject
           </button>
         </div>
+
+        {!authCtx.demoMode && (
+          <div className="border-t border-slate-800 pt-3 space-y-2">
+            <div className="text-xs font-semibold text-slate-300">
+              3. Bank Release Evidence ({evidenceList.length})
+            </div>
+            <form onSubmit={handleSubmitEvidence} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                value={evType}
+                onChange={(e) => setEvType(e.target.value)}
+                placeholder="Evidence Type"
+                required
+                className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+              />
+              <input
+                value={evDigest}
+                onChange={(e) => setEvDigest(e.target.value)}
+                placeholder="Payload SHA-256 Digest"
+                required
+                className="rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-100"
+              />
+              <button
+                type="submit"
+                className="rounded bg-teal-700 hover:bg-teal-600 px-3 py-1.5 text-xs font-medium text-white"
+              >
+                Submit Bank Evidence
+              </button>
+            </form>
+            {evidenceList.length > 0 && (
+              <div className="space-y-1 max-h-32 overflow-y-auto">
+                {evidenceList.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-200">{ev.evidenceType}</span>{' '}
+                      <span className="text-slate-400">({ev.verifiedByPrincipal})</span>{' '}
+                      <span
+                        className={`ml-1 font-semibold ${
+                          ev.verificationStatus === 'VERIFIED' ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {ev.verificationStatus}
+                      </span>
+                    </div>
+                    {ev.verificationStatus === 'VERIFIED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeEvidence(ev.id)}
+                        className="text-rose-400 hover:underline"
+                      >
+                        Revoke
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {!releaseGateOpen && (
           <p className="text-xs text-amber-400">
-            Approval disabled in UI: requires state=RELEASE_REQUESTED, accepted attestation, and zero open discrepancies (enforced authoritatively on backend).
+            Final release requires state=RELEASE_REQUESTED, accepted attestation, zero open discrepancies, independent review, and verified bank release evidence (enforced authoritatively on backend).
           </p>
         )}
       </div>

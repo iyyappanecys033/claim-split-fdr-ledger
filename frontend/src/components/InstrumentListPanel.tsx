@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { registerInstrument } from '../api';
-import type { DemoRole, InstrumentSummary } from '../types';
+import type { RequestAuthContext } from '../api';
+import type { InstrumentSummary } from '../types';
 
 interface Props {
   instruments: InstrumentSummary[];
   selectedId: number | null;
-  role: DemoRole;
+  authCtx: RequestAuthContext;
   onSelect: (id: number) => void;
   onCreated: (created: InstrumentSummary) => void;
 }
@@ -23,14 +24,26 @@ const STATE_BADGE: Record<string, string> = {
 export const InstrumentListPanel: React.FC<Props> = ({
   instruments,
   selectedId,
-  role,
+  authCtx,
   onSelect,
   onCreated,
 }) => {
   const [institutionId, setInstitutionId] = useState('INST-001');
   const [fdrRefNo, setFdrRefNo] = useState('');
+  const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return instruments;
+    return instruments.filter(
+      (i) =>
+        i.fdrRefNo.toLowerCase().includes(q) ||
+        i.institutionId.toLowerCase().includes(q) ||
+        i.lifecycleState.toLowerCase().includes(q),
+    );
+  }, [instruments, search]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,7 +51,7 @@ export const InstrumentListPanel: React.FC<Props> = ({
     setError(null);
     setSubmitting(true);
     try {
-      const created = await registerInstrument(institutionId.trim(), fdrRefNo.trim(), role);
+      const created = await registerInstrument(institutionId.trim(), fdrRefNo.trim(), authCtx);
       setFdrRefNo('');
       onCreated(created);
     } catch (err) {
@@ -86,15 +99,24 @@ export const InstrumentListPanel: React.FC<Props> = ({
         {error && <p className="text-xs text-rose-400">{error}</p>}
       </form>
 
-      <div className="border-t border-slate-800 pt-3">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-          Instruments ({instruments.length})
-        </h3>
+      <div className="border-t border-slate-800 pt-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Instruments ({filtered.length})
+          </h3>
+        </div>
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Filter by ref, institution, or state..."
+          className="w-full rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+        />
         <div className="flex flex-col gap-1.5 max-h-96 overflow-y-auto">
-          {instruments.length === 0 && (
-            <p className="text-xs text-slate-500 italic">No instruments registered yet.</p>
+          {filtered.length === 0 && (
+            <p className="text-xs text-slate-500 italic">No matching instruments.</p>
           )}
-          {instruments.map((inst) => (
+          {filtered.map((inst) => (
             <button
               key={inst.id}
               onClick={() => onSelect(inst.id)}

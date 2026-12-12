@@ -6,17 +6,24 @@ import {
   sendAttestation,
   verifyLedger,
 } from '../api';
+import type { RequestAuthContext } from '../api';
 import type { AttestationPayload, LedgerEntry, LedgerVerifyResult } from '../types';
 
 interface Props {
   selectedInstrumentId: number | null;
+  authCtx: RequestAuthContext;
   onAfterAttestation: () => void;
 }
 
 const DEFAULT_SECRET = 'dev-attestation-hmac-secret-change-in-prod';
 const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
-export const LedgerFaultPanel: React.FC<Props> = ({ selectedInstrumentId, onAfterAttestation }) => {
+export const LedgerFaultPanel: React.FC<Props> = ({
+  selectedInstrumentId,
+  authCtx,
+  onAfterAttestation,
+}) => {
+  const [bankKeyId, setBankKeyId] = useState('');
   const [secret, setSecret] = useState(DEFAULT_SECRET);
   const [bankCode, setBankCode] = useState('HDFC');
   const [amountPaise, setAmountPaise] = useState('5000000');
@@ -66,7 +73,7 @@ export const LedgerFaultPanel: React.FC<Props> = ({ selectedInstrumentId, onAfte
     }
 
     try {
-      const res = await sendAttestation(payload, sig, idemKey);
+      const res = await sendAttestation(payload, sig, idemKey, bankKeyId);
       if (mode === 'VALID') {
         setLastIdemKey(idemKey);
         setLastAsOfTs(asOfTs);
@@ -82,7 +89,7 @@ export const LedgerFaultPanel: React.FC<Props> = ({ selectedInstrumentId, onAfte
 
   async function refreshLedger() {
     try {
-      const [verify, rows] = await Promise.all([verifyLedger(), listLedger()]);
+      const [verify, rows] = await Promise.all([verifyLedger(authCtx), listLedger(authCtx)]);
       setVerifyResult(verify);
       setEntries(rows);
     } catch (err) {
@@ -112,9 +119,15 @@ export const LedgerFaultPanel: React.FC<Props> = ({ selectedInstrumentId, onAfte
         </button>
       </div>
 
-      {DEMO_MODE && (
+      {(DEMO_MODE || authCtx.demoMode) && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+            <input
+              value={bankKeyId}
+              onChange={(e) => setBankKeyId(e.target.value)}
+              placeholder="X-Bank-Key-Id (optional)"
+              className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-slate-100"
+            />
             <input
               value={bankCode}
               onChange={(e) => setBankCode(e.target.value)}
