@@ -9,8 +9,6 @@ export type LifecycleState =
 
 export type ExtractionStatus = 'NONE' | 'DRAFT_PENDING' | 'EXTRACTED' | 'EXTRACTION_FAILED';
 
-export type DemoRole = 'INSTITUTION_USER' | 'REGULATOR_APPROVER' | 'AUDITOR';
-
 export interface AuthenticatedPrincipal {
   userId: number;
   email: string;

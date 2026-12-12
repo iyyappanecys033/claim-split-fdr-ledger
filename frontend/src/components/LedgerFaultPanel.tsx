@@ -6,25 +6,21 @@ import {
   sendAttestation,
   verifyLedger,
 } from '../api';
-import type { RequestAuthContext } from '../api';
 import type { AttestationPayload, LedgerEntry, LedgerVerifyResult } from '../types';
 
 interface Props {
   selectedInstrumentId: number | null;
-  authCtx: RequestAuthContext;
+  canSimulateAttestation: boolean;
   onAfterAttestation: () => void;
 }
 
-const DEFAULT_SECRET = 'dev-attestation-hmac-secret-change-in-prod';
-const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
-
 export const LedgerFaultPanel: React.FC<Props> = ({
   selectedInstrumentId,
-  authCtx,
+  canSimulateAttestation,
   onAfterAttestation,
 }) => {
   const [bankKeyId, setBankKeyId] = useState('');
-  const [secret, setSecret] = useState(DEFAULT_SECRET);
+  const [secret, setSecret] = useState('');
   const [bankCode, setBankCode] = useState('HDFC');
   const [amountPaise, setAmountPaise] = useState('5000000');
   const [maturityDate, setMaturityDate] = useState('2027-06-10');
@@ -89,7 +85,7 @@ export const LedgerFaultPanel: React.FC<Props> = ({
 
   async function refreshLedger() {
     try {
-      const [verify, rows] = await Promise.all([verifyLedger(authCtx), listLedger(authCtx)]);
+      const [verify, rows] = await Promise.all([verifyLedger(), listLedger()]);
       setVerifyResult(verify);
       setEntries(rows);
     } catch (err) {
@@ -102,12 +98,12 @@ export const LedgerFaultPanel: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-            3. Decision Ledger {DEMO_MODE ? '& Fault-Injection Panel' : 'Verification'}
+            Decision Ledger {canSimulateAttestation ? '& Signed Bank Attestation' : 'Verification'}
           </h2>
           <p className="text-xs text-slate-400">
-            {DEMO_MODE
-              ? 'Test HMAC verification, idempotency, monotonic as_of_ts, and hash-chain integrity.'
-              : 'Verify tamper-evident SHA-256 hash chain integrity (fault injection hidden in production mode).'}
+            {canSimulateAttestation
+              ? 'Dispatch HMAC-signed bank attestations (with X-Bank-Key-Id) and verify hash-chain integrity.'
+              : 'Verify tamper-evident SHA-256 hash chain integrity.'}
           </p>
         </div>
         <button
@@ -119,7 +115,7 @@ export const LedgerFaultPanel: React.FC<Props> = ({
         </button>
       </div>
 
-      {(DEMO_MODE || authCtx.demoMode) && (
+      {canSimulateAttestation && (
         <>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
             <input

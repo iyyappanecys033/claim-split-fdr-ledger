@@ -15,9 +15,9 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: 20s
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/fdr_ledger?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
-    username: ${SPRING_DATASOURCE_USERNAME:fdr_user}
-    password: ${SPRING_DATASOURCE_PASSWORD:fdr_password}
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/fdr_ledger?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${SPRING_DATASOURCE_USERNAME:root}
+    password: ${SPRING_DATASOURCE_PASSWORD:root}
   jpa:
     hibernate:
       ddl-auto: validate
@@ -44,7 +44,7 @@ management:
 
 fdr:
   auth:
-    demo-enabled: ${DEMO_AUTH_ENABLED:true}
+    demo-enabled: ${DEMO_AUTH_ENABLED:false}
     max-session-lifetime-seconds: 28800
     max-failed-login-attempts: 5
     lockout-minutes: 15

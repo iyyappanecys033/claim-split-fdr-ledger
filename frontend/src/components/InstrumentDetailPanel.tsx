@@ -9,22 +9,25 @@ import {
   submitReleaseEvidence,
   uploadDocument,
 } from '../api';
-import type { RequestAuthContext } from '../api';
 import type { InstrumentDetail, ReleaseEvidenceView } from '../types';
 
 interface Props {
   detail: InstrumentDetail | null;
-  authCtx: RequestAuthContext;
   userRoles: string[];
   onRefresh: () => void;
 }
 
 export const InstrumentDetailPanel: React.FC<Props> = ({
   detail,
-  authCtx,
   userRoles,
   onRefresh,
 }) => {
+  const canEditClaim = userRoles.includes('INSTITUTION_USER');
+  const canRequestRelease = userRoles.includes('INSTITUTION_USER');
+  const canReviewRelease = userRoles.includes('REGULATOR_REVIEWER');
+  const canSubmitEvidence = userRoles.includes('BANK_VERIFIER');
+  const canApproveRelease = userRoles.includes('REGULATOR_APPROVER');
+
   const [bankCode, setBankCode] = useState('HDFC');
   const [amountPaise, setAmountPaise] = useState('5000000');
   const [issueDate, setIssueDate] = useState('2026-01-10');
@@ -38,17 +41,13 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
 
   const loadEvidence = useCallback(async (id: number) => {
-    if (authCtx.demoMode) {
-      setEvidenceList([]);
-      return;
-    }
     try {
       const list = await listReleaseEvidence(id);
       setEvidenceList(list);
     } catch {
       setEvidenceList([]);
     }
-  }, [authCtx.demoMode]);
+  }, []);
 
   useEffect(() => {
     if (detail?.id) {
@@ -104,7 +103,6 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
           issueDate: issueDate || null,
           maturityDate,
         },
-        authCtx,
       );
       setMessage(`Saved claim version v${saved.claimVersion} (Attested state untouched).`);
       onRefresh();
@@ -119,7 +117,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
     setError(null);
     setMessage(null);
     try {
-      const res = await uploadDocument(detail.id, file, authCtx);
+      const res = await uploadDocument(detail.id, file);
       setMessage(`Uploaded (${res.extractionStatus}). Polling refresh...`);
       onRefresh();
       setTimeout(onRefresh, 1200);
@@ -133,7 +131,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
     setError(null);
     setMessage(null);
     try {
-      await requestRelease(detail.id, releaseReason, authCtx);
+      await requestRelease(detail.id, releaseReason);
       setMessage('Release request recorded.');
       onRefresh();
     } catch (err) {
@@ -192,7 +190,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
     setError(null);
     setMessage(null);
     try {
-      await decideRelease(detail.id, decision, releaseReason, authCtx);
+      await decideRelease(detail.id, decision, releaseReason);
       setMessage(`Release ${decision.toLowerCase()}.`);
       onRefresh();
     } catch (err) {
@@ -279,7 +277,8 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
         </table>
       </div>
 
-      {/* Claim edit & document upload */}
+      {/* Claim edit & document upload (INSTITUTION_USER only) */}
+      {canEditClaim && (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <form onSubmit={handleClaimSubmit} className="rounded-lg border border-slate-800 bg-slate-950/50 p-3 flex flex-col gap-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -342,6 +341,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
           </button>
         </form>
       </div>
+      )}
 
       {/* Three-Person Release Governance & Bank Evidence */}
       <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3.5 flex flex-col gap-3">
@@ -350,7 +350,7 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
             Three-Person Release Governance (Requester ≠ Reviewer ≠ Approver)
           </h3>
           <span className="text-[11px] text-slate-400">
-            Roles: {authCtx.demoMode ? authCtx.demoRole : userRoles.join(', ') || 'None'}
+            Active Roles: {userRoles.join(', ') || 'None'}
           </span>
         </div>
 
@@ -361,14 +361,16 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
             placeholder="Governance reason"
             className="flex-1 min-w-48 rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
           />
-          <button
-            type="button"
-            onClick={handleRequestRelease}
-            className="rounded bg-purple-700 hover:bg-purple-600 px-3 py-1.5 text-xs font-medium text-white"
-          >
-            1. Request Release
-          </button>
-          {!authCtx.demoMode && (
+          {canRequestRelease && (
+            <button
+              type="button"
+              onClick={handleRequestRelease}
+              className="rounded bg-purple-700 hover:bg-purple-600 px-3 py-1.5 text-xs font-medium text-white"
+            >
+              1. Request Release
+            </button>
+          )}
+          {canReviewRelease && (
             <>
               <button
                 type="button"
@@ -386,34 +388,37 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
               </button>
             </>
           )}
-          <button
-            type="button"
-            disabled={!releaseGateOpen || (authCtx.demoMode && authCtx.demoRole !== 'REGULATOR_APPROVER')}
-            onClick={() => handleDecision('APPROVED')}
-            title={
-              !releaseGateOpen
-                ? 'Requires RELEASE_REQUESTED, valid attestation, and 0 discrepancies'
-                : 'Final approve release'
-            }
-            className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-medium text-white"
-          >
-            4. Final Approve
-          </button>
-          <button
-            type="button"
-            disabled={authCtx.demoMode && authCtx.demoRole !== 'REGULATOR_APPROVER'}
-            onClick={() => handleDecision('REJECTED')}
-            className="rounded bg-rose-700 hover:bg-rose-600 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-white"
-          >
-            4. Final Reject
-          </button>
+          {canApproveRelease && (
+            <>
+              <button
+                type="button"
+                disabled={!releaseGateOpen}
+                onClick={() => handleDecision('APPROVED')}
+                title={
+                  !releaseGateOpen
+                    ? 'Requires RELEASE_REQUESTED, valid attestation, and 0 discrepancies'
+                    : 'Final approve release'
+                }
+                className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 text-xs font-medium text-white"
+              >
+                4. Final Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDecision('REJECTED')}
+                className="rounded bg-rose-700 hover:bg-rose-600 px-3 py-1.5 text-xs font-medium text-white"
+              >
+                4. Final Reject
+              </button>
+            </>
+          )}
         </div>
 
-        {!authCtx.demoMode && (
-          <div className="border-t border-slate-800 pt-3 space-y-2">
-            <div className="text-xs font-semibold text-slate-300">
-              3. Bank Release Evidence ({evidenceList.length})
-            </div>
+        <div className="border-t border-slate-800 pt-3 space-y-2">
+          <div className="text-xs font-semibold text-slate-300">
+            3. Bank Release Evidence ({evidenceList.length})
+          </div>
+          {canSubmitEvidence && (
             <form onSubmit={handleSubmitEvidence} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 value={evType}
@@ -436,39 +441,39 @@ export const InstrumentDetailPanel: React.FC<Props> = ({
                 Submit Bank Evidence
               </button>
             </form>
-            {evidenceList.length > 0 && (
-              <div className="space-y-1 max-h-32 overflow-y-auto">
-                {evidenceList.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-[11px]"
-                  >
-                    <div>
-                      <span className="font-semibold text-slate-200">{ev.evidenceType}</span>{' '}
-                      <span className="text-slate-400">({ev.verifiedByPrincipal})</span>{' '}
-                      <span
-                        className={`ml-1 font-semibold ${
-                          ev.verificationStatus === 'VERIFIED' ? 'text-emerald-400' : 'text-rose-400'
-                        }`}
-                      >
-                        {ev.verificationStatus}
-                      </span>
-                    </div>
-                    {ev.verificationStatus === 'VERIFIED' && (
-                      <button
-                        type="button"
-                        onClick={() => handleRevokeEvidence(ev.id)}
-                        className="text-rose-400 hover:underline"
-                      >
-                        Revoke
-                      </button>
-                    )}
+          )}
+          {evidenceList.length > 0 && (
+            <div className="space-y-1 max-h-32 overflow-y-auto">
+              {evidenceList.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex items-center justify-between rounded border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-[11px]"
+                >
+                  <div>
+                    <span className="font-semibold text-slate-200">{ev.evidenceType}</span>{' '}
+                    <span className="text-slate-400">({ev.verifiedByPrincipal})</span>{' '}
+                    <span
+                      className={`ml-1 font-semibold ${
+                        ev.verificationStatus === 'VERIFIED' ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {ev.verificationStatus}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+                  {canSubmitEvidence && ev.verificationStatus === 'VERIFIED' && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeEvidence(ev.id)}
+                      className="text-rose-400 hover:underline"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {!releaseGateOpen && (
           <p className="text-xs text-amber-400">

@@ -1,23 +1,3 @@
 spring:
-  datasource:
-    url: jdbc:h2:mem:fdr_local;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
-    driver-class-name: org.h2.Driver
-    username: sa
-    password:
-  jpa:
-    hibernate:
-      ddl-auto: validate
-    open-in-view: false
   flyway:
-    enabled: true
-
-fdr:
-  auth:
-    demo-enabled: true
-  cors:
-    allowed-origins: http://localhost:5173,http://127.0.0.1:5173
-  extractor:
-    base-url: http://127.0.0.1:8001
-    timeout-ms: 4000
-  attestation:
-    hmac-secret: dev-attestation-hmac-secret-change-in-prod
+    locations: classpath:db/migration,classpath:db/seed

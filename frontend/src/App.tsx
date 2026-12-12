@@ -6,15 +6,14 @@ import {
   logout,
   selectActiveInstitution,
 } from './api';
-import type { RequestAuthContext } from './api';
 import { AdminGovernancePanel } from './components/AdminGovernancePanel';
 import { InstrumentDetailPanel } from './components/InstrumentDetailPanel';
 import { InstrumentListPanel } from './components/InstrumentListPanel';
 import { LedgerFaultPanel } from './components/LedgerFaultPanel';
 import { LoginPanel } from './components/LoginPanel';
+import { RoleDashboardBanner } from './components/RoleDashboardBanner';
 import type {
   AuthenticatedPrincipal,
-  DemoRole,
   InstrumentDetail,
   InstrumentSummary,
 } from './types';
@@ -24,8 +23,6 @@ type WorkspaceTab = 'INSTRUMENTS' | 'ADMIN' | 'LEDGER';
 export default function App() {
   const [principal, setPrincipal] = useState<AuthenticatedPrincipal | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
-  const [demoMode, setDemoMode] = useState(false);
-  const [demoRole, setDemoRole] = useState<DemoRole>('INSTITUTION_USER');
 
   const [tab, setTab] = useState<WorkspaceTab>('INSTRUMENTS');
   const [instruments, setInstruments] = useState<InstrumentSummary[]>([]);
@@ -33,8 +30,6 @@ export default function App() {
   const [detail, setDetail] = useState<InstrumentDetail | null>(null);
   const [activeInstInput, setActiveInstInput] = useState('');
   const [instStatusMsg, setInstStatusMsg] = useState<string | null>(null);
-
-  const authCtx: RequestAuthContext = demoMode ? { demoMode: true, demoRole } : {};
 
   const checkSession = useCallback(async () => {
     try {
@@ -51,17 +46,17 @@ export default function App() {
     checkSession();
   }, [checkSession]);
 
-  const isWorkspaceReady = demoMode || (principal !== null && !principal.preMfaSetupOnly);
+  const isWorkspaceReady = principal !== null && !principal.preMfaSetupOnly;
 
   const loadList = useCallback(async () => {
     if (!isWorkspaceReady) return;
     try {
-      const data = await listInstruments(authCtx);
+      const data = await listInstruments();
       setInstruments(data);
     } catch {
       setInstruments([]);
     }
-  }, [isWorkspaceReady, demoMode, demoRole]);
+  }, [isWorkspaceReady]);
 
   const loadDetail = useCallback(
     async (id: number | null) => {
@@ -70,13 +65,13 @@ export default function App() {
         return;
       }
       try {
-        const d = await getInstrumentDetail(id, authCtx);
+        const d = await getInstrumentDetail(id);
         setDetail(d);
       } catch {
         setDetail(null);
       }
     },
-    [isWorkspaceReady, demoMode, demoRole],
+    [isWorkspaceReady],
   );
 
   useEffect(() => {
@@ -99,10 +94,10 @@ export default function App() {
       // ignore
     }
     setPrincipal(null);
-    setDemoMode(false);
     setInstruments([]);
     setDetail(null);
     setSelectedId(null);
+    setTab('INSTRUMENTS');
   }
 
   async function handleSwitchInstitution(e: React.FormEvent) {
@@ -125,92 +120,65 @@ export default function App() {
     );
   }
 
-  if (!isWorkspaceReady) {
-    return (
-      <LoginPanel
-        preMfaPrincipal={principal}
-        onAuthenticated={checkSession}
-        onEnterDemoMode={() => setDemoMode(true)}
-      />
-    );
+  if (!isWorkspaceReady || !principal) {
+    return <LoginPanel preMfaPrincipal={principal} onAuthenticated={checkSession} />;
   }
 
-  const isAdmin =
-    !demoMode &&
-    principal?.roles.some((r) =>
-      ['SUPER_ADMIN', 'SECURITY_ADMIN', 'INSTITUTION_ADMIN'].includes(r),
-    );
+  const roles = principal.roles;
+  const canCreateInstrument = roles.includes('INSTITUTION_USER');
+  const isAdmin = roles.some((r) =>
+    ['SUPER_ADMIN', 'SECURITY_ADMIN', 'INSTITUTION_ADMIN'].includes(r),
+  );
+  const canViewLedger = roles.some((r) =>
+    ['AUDITOR', 'REGULATOR_REVIEWER', 'REGULATOR_APPROVER', 'SUPER_ADMIN', 'SECURITY_ADMIN', 'BANK_VERIFIER'].includes(r),
+  );
+  const canSimulateAttestation = roles.includes('BANK_VERIFIER');
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
-      <header className="max-w-7xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+      <header className="max-w-7xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-white">
             Claim-Split FDR Ledger <span className="text-sky-400 text-sm font-mono">(SIH26265)</span>
           </h1>
           <p className="text-xs text-slate-400">
-            Hard trust boundary between institution claims / OCR drafts and signed bank attestations
+            DB-backed RBAC &amp; Multi-Tenant ABAC • Claim-Attestation Trust Boundary
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {demoMode ? (
-            <div className="flex items-center gap-2">
-              <span className="rounded-full bg-amber-950 border border-amber-700 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                DEMO MODE
-              </span>
-              <select
-                id="role-select"
-                value={demoRole}
-                onChange={(e) => setDemoRole(e.target.value as DemoRole)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100"
-              >
-                <option value="INSTITUTION_USER">INSTITUTION_USER</option>
-                <option value="REGULATOR_APPROVER">REGULATOR_APPROVER</option>
-                <option value="AUDITOR">AUDITOR</option>
-              </select>
+          <div className="text-right">
+            <div className="text-xs font-medium text-white">{principal.email}</div>
+            <div className="text-[11px] text-sky-400 font-mono">{roles.join(' • ')}</div>
+          </div>
+          {canCreateInstrument && (
+            <form onSubmit={handleSwitchInstitution} className="flex items-center gap-1">
+              <input
+                value={activeInstInput}
+                onChange={(e) => setActiveInstInput(e.target.value)}
+                placeholder="Inst ID"
+                className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+              />
               <button
-                type="button"
-                onClick={() => setDemoMode(false)}
-                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+                type="submit"
+                className="rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
               >
-                Exit Demo / Sign In
+                Switch
               </button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="text-right">
-                <div className="text-xs font-medium text-white">{principal?.email}</div>
-                <div className="text-[11px] text-sky-400 font-mono">
-                  {principal?.roles.join(' • ')}
-                </div>
-              </div>
-              <form onSubmit={handleSwitchInstitution} className="flex items-center gap-1">
-                <input
-                  value={activeInstInput}
-                  onChange={(e) => setActiveInstInput(e.target.value)}
-                  placeholder="Inst ID"
-                  className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
-                />
-                <button
-                  type="submit"
-                  className="rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
-                >
-                  Switch
-                </button>
-              </form>
-              {instStatusMsg && <span className="text-[11px] text-emerald-400">{instStatusMsg}</span>}
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                Sign Out
-              </button>
-            </div>
+            </form>
           )}
+          {instStatusMsg && <span className="text-[11px] text-emerald-400">{instStatusMsg}</span>}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+          >
+            Sign Out
+          </button>
         </div>
       </header>
+
+      <RoleDashboardBanner principal={principal} instruments={instruments} />
 
       <nav className="max-w-7xl mx-auto mb-5 flex flex-wrap gap-2">
         <button
@@ -222,7 +190,7 @@ export default function App() {
               : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
           }`}
         >
-          Instruments &amp; 3-Person Governance
+          Instruments &amp; Governance
         </button>
         {isAdmin && (
           <button
@@ -237,17 +205,19 @@ export default function App() {
             Bank Verifiers &amp; Invitations
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => setTab('LEDGER')}
-          className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
-            tab === 'LEDGER'
-              ? 'bg-sky-600 text-white'
-              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-          }`}
-        >
-          Attestation Simulator &amp; Decision Ledger
-        </button>
+        {canViewLedger && (
+          <button
+            type="button"
+            onClick={() => setTab('LEDGER')}
+            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
+              tab === 'LEDGER'
+                ? 'bg-sky-600 text-white'
+                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
+            }`}
+          >
+            {canSimulateAttestation ? 'Bank Attestations & Decision Ledger' : 'Decision Ledger'}
+          </button>
+        )}
       </nav>
 
       {tab === 'INSTRUMENTS' && (
@@ -256,7 +226,7 @@ export default function App() {
             <InstrumentListPanel
               instruments={instruments}
               selectedId={selectedId}
-              authCtx={authCtx}
+              canCreate={canCreateInstrument}
               onSelect={(id) => setSelectedId(id)}
               onCreated={(created) => {
                 setSelectedId(created.id);
@@ -267,8 +237,7 @@ export default function App() {
           <div className="lg:col-span-8">
             <InstrumentDetailPanel
               detail={detail}
-              authCtx={authCtx}
-              userRoles={principal?.roles ?? []}
+              userRoles={roles}
               onRefresh={refreshAll}
             />
           </div>
@@ -281,11 +250,11 @@ export default function App() {
         </main>
       )}
 
-      {tab === 'LEDGER' && (
+      {tab === 'LEDGER' && canViewLedger && (
         <main className="max-w-7xl mx-auto">
           <LedgerFaultPanel
             selectedInstrumentId={selectedId}
-            authCtx={authCtx}
+            canSimulateAttestation={canSimulateAttestation}
             onAfterAttestation={refreshAll}
           />
         </main>

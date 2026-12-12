@@ -5,7 +5,6 @@ import type {
   BankVerifierView,
   BootstrapInitOutcome,
   Claim,
-  DemoRole,
   InstrumentDetail,
   InstrumentSummary,
   LedgerEntry,
@@ -38,24 +37,9 @@ async function ensureCsrfToken(): Promise<string | null> {
   return null;
 }
 
-export interface RequestAuthContext {
-  demoMode?: boolean;
-  demoRole?: DemoRole;
-  demoActorId?: string;
-}
-
-async function request<T>(
-  path: string,
-  options: RequestInit = {},
-  authCtx: RequestAuthContext = {},
-): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
   const headers = new Headers(options.headers);
-
-  if (authCtx.demoMode && authCtx.demoRole) {
-    headers.set('X-Demo-Role', authCtx.demoRole);
-    headers.set('X-Actor-Id', authCtx.demoActorId ?? 'demo-ui-user');
-  }
 
   if (!(options.body instanceof FormData) && !headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
@@ -63,7 +47,7 @@ async function request<T>(
 
   const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(method);
   const isMachineEndpoint = path === '/api/attestations' || path === '/api/bank/release-evidence';
-  if (isMutating && !isMachineEndpoint && !authCtx.demoMode) {
+  if (isMutating && !isMachineEndpoint) {
     const csrf = await ensureCsrfToken();
     if (csrf) {
       headers.set('X-XSRF-TOKEN', csrf);
@@ -179,27 +163,22 @@ export function selectActiveInstitution(
 
 // --- FDR Instruments & Governance ---
 
-export function listInstruments(authCtx: RequestAuthContext = {}): Promise<InstrumentSummary[]> {
-  return request('/api/fdrs', {}, authCtx.demoMode ? { ...authCtx, demoRole: 'AUDITOR' } : {});
+export function listInstruments(): Promise<InstrumentSummary[]> {
+  return request('/api/fdrs');
 }
 
 export function registerInstrument(
   institutionId: string,
   fdrRefNo: string,
-  authCtx: RequestAuthContext = {},
 ): Promise<InstrumentSummary> {
-  return request(
-    '/api/fdrs',
-    { method: 'POST', body: JSON.stringify({ institutionId, fdrRefNo }) },
-    authCtx,
-  );
+  return request('/api/fdrs', {
+    method: 'POST',
+    body: JSON.stringify({ institutionId, fdrRefNo }),
+  });
 }
 
-export function getInstrumentDetail(
-  id: number,
-  authCtx: RequestAuthContext = {},
-): Promise<InstrumentDetail> {
-  return request(`/api/fdrs/${id}`, {}, authCtx.demoMode ? { ...authCtx, demoRole: 'AUDITOR' } : {});
+export function getInstrumentDetail(id: number): Promise<InstrumentDetail> {
+  return request(`/api/fdrs/${id}`);
 }
 
 export function submitClaim(
@@ -211,31 +190,27 @@ export function submitClaim(
     issueDate: string | null;
     maturityDate: string;
   },
-  authCtx: RequestAuthContext = {},
 ): Promise<Claim> {
-  return request(`/api/fdrs/${id}/claims`, { method: 'POST', body: JSON.stringify(body) }, authCtx);
+  return request(`/api/fdrs/${id}/claims`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 }
 
 export function uploadDocument(
   id: number,
   file: File,
-  authCtx: RequestAuthContext = {},
 ): Promise<{ instrumentId: number; extractionStatus: string; storageKey: string }> {
   const form = new FormData();
   form.append('file', file);
-  return request(`/api/fdrs/${id}/document`, { method: 'POST', body: form }, authCtx);
+  return request(`/api/fdrs/${id}/document`, { method: 'POST', body: form });
 }
 
-export function requestRelease(
-  id: number,
-  reason: string,
-  authCtx: RequestAuthContext = {},
-): Promise<InstrumentSummary> {
-  return request(
-    `/api/fdrs/${id}/release-request`,
-    { method: 'POST', body: JSON.stringify({ reason }) },
-    authCtx,
-  );
+export function requestRelease(id: number, reason: string): Promise<InstrumentSummary> {
+  return request(`/api/fdrs/${id}/release-request`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
 }
 
 export function reviewRelease(
@@ -253,13 +228,11 @@ export function decideRelease(
   id: number,
   decision: 'APPROVED' | 'REJECTED',
   reason: string,
-  authCtx: RequestAuthContext = {},
 ): Promise<InstrumentSummary> {
-  return request(
-    `/api/fdrs/${id}/release-decision`,
-    { method: 'POST', body: JSON.stringify({ decision, reason }) },
-    authCtx.demoMode ? { ...authCtx, demoActorId: 'regulator-1' } : {},
-  );
+  return request(`/api/fdrs/${id}/release-decision`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, reason }),
+  });
 }
 
 // --- Release Evidence & Bank Verifiers ---
@@ -347,12 +320,12 @@ export function sendAttestation(
 
 // --- Ledger ---
 
-export function verifyLedger(authCtx: RequestAuthContext = {}): Promise<LedgerVerifyResult> {
-  return request('/api/ledger/verify', {}, authCtx.demoMode ? { ...authCtx, demoRole: 'AUDITOR' } : {});
+export function verifyLedger(): Promise<LedgerVerifyResult> {
+  return request('/api/ledger/verify');
 }
 
-export function listLedger(authCtx: RequestAuthContext = {}): Promise<LedgerEntry[]> {
-  return request('/api/ledger', {}, authCtx.demoMode ? { ...authCtx, demoRole: 'AUDITOR' } : {});
+export function listLedger(): Promise<LedgerEntry[]> {
+  return request('/api/ledger');
 }
 
 /**

@@ -13,15 +13,22 @@ import type { AuthenticatedPrincipal, MfaEnrollOutcome } from '../types';
 interface Props {
   preMfaPrincipal: AuthenticatedPrincipal | null;
   onAuthenticated: () => void;
-  onEnterDemoMode: () => void;
 }
 
 type AuthTab = 'LOGIN' | 'BOOTSTRAP' | 'INVITE';
 
+const SEEDED_ACCOUNTS = [
+  { label: 'Institution', email: 'institution@fdr.local' },
+  { label: 'Reviewer', email: 'reviewer@fdr.local' },
+  { label: 'Approver (MFA)', email: 'approver@fdr.local' },
+  { label: 'Bank Verifier', email: 'bank@fdr.local' },
+  { label: 'Auditor', email: 'auditor@fdr.local' },
+  { label: 'Super Admin (MFA)', email: 'admin@fdr.local' },
+];
+
 export const LoginPanel: React.FC<Props> = ({
   preMfaPrincipal,
   onAuthenticated,
-  onEnterDemoMode,
 }) => {
   const [tab, setTab] = useState<AuthTab>('LOGIN');
   const [email, setEmail] = useState('');
@@ -345,6 +352,26 @@ export const LoginPanel: React.FC<Props> = ({
                 >
                   {busy ? 'Signing in...' : 'Sign In'}
                 </button>
+                <div className="border-t border-slate-800 pt-3 space-y-2">
+                  <div className="text-[11px] text-slate-400">
+                    Quick-fill MySQL seeded RBAC account (<code className="text-slate-300">FdrLedger@2026</code>):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SEEDED_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        onClick={() => {
+                          setEmail(acc.email);
+                          setPassword('FdrLedger@2026');
+                        }}
+                        className="rounded-md border border-slate-700 bg-slate-950 hover:border-sky-500 px-2 py-1 text-[11px] text-slate-200 transition"
+                      >
+                        {acc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </form>
             )}
 
@@ -441,6 +468,26 @@ export const LoginPanel: React.FC<Props> = ({
                 >
                   Accept Invitation
                 </button>
+                <div className="border-t border-slate-800 pt-3 space-y-2">
+                  <div className="text-[11px] text-slate-400">
+                    Quick-fill MySQL seeded RBAC account (<code className="text-slate-300">FdrLedger@2026</code>):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SEEDED_ACCOUNTS.map((acc) => (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        onClick={() => {
+                          setEmail(acc.email);
+                          setPassword('FdrLedger@2026');
+                        }}
+                        className="rounded-md border border-slate-700 bg-slate-950 hover:border-sky-500 px-2 py-1 text-[11px] text-slate-200 transition"
+                      >
+                        {acc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </form>
             )}
 
@@ -454,17 +501,6 @@ export const LoginPanel: React.FC<Props> = ({
                 {msg}
               </div>
             )}
-
-            <div className="border-t border-slate-800 pt-3 flex items-center justify-between text-[11px] text-slate-400">
-              <span>Staged local demo (DEMO_AUTH_ENABLED=true)?</span>
-              <button
-                type="button"
-                onClick={onEnterDemoMode}
-                className="rounded-md border border-slate-700 bg-slate-800/70 hover:bg-slate-800 px-2.5 py-1 text-slate-200 font-medium"
-              >
-                Open Demo Mode
-              </button>
-            </div>
           </div>
         </div>
       </div>

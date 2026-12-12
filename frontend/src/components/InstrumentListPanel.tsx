@@ -1,12 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { registerInstrument } from '../api';
-import type { RequestAuthContext } from '../api';
 import type { InstrumentSummary } from '../types';
 
 interface Props {
   instruments: InstrumentSummary[];
   selectedId: number | null;
-  authCtx: RequestAuthContext;
+  canCreate: boolean;
   onSelect: (id: number) => void;
   onCreated: (created: InstrumentSummary) => void;
 }
@@ -24,26 +23,29 @@ const STATE_BADGE: Record<string, string> = {
 export const InstrumentListPanel: React.FC<Props> = ({
   instruments,
   selectedId,
-  authCtx,
+  canCreate,
   onSelect,
   onCreated,
 }) => {
   const [institutionId, setInstitutionId] = useState('INST-001');
   const [fdrRefNo, setFdrRefNo] = useState('');
   const [search, setSearch] = useState('');
+  const [stateFilter, setStateFilter] = useState<string>('ALL');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return instruments;
-    return instruments.filter(
-      (i) =>
+    return instruments.filter((i) => {
+      const matchesState = stateFilter === 'ALL' || i.lifecycleState === stateFilter;
+      const matchesQuery =
+        !q ||
         i.fdrRefNo.toLowerCase().includes(q) ||
         i.institutionId.toLowerCase().includes(q) ||
-        i.lifecycleState.toLowerCase().includes(q),
-    );
-  }, [instruments, search]);
+        i.lifecycleState.toLowerCase().includes(q);
+      return matchesState && matchesQuery;
+    });
+  }, [instruments, search, stateFilter]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -51,7 +53,7 @@ export const InstrumentListPanel: React.FC<Props> = ({
     setError(null);
     setSubmitting(true);
     try {
-      const created = await registerInstrument(institutionId.trim(), fdrRefNo.trim(), authCtx);
+      const created = await registerInstrument(institutionId.trim(), fdrRefNo.trim());
       setFdrRefNo('');
       onCreated(created);
     } catch (err) {
@@ -63,47 +65,62 @@ export const InstrumentListPanel: React.FC<Props> = ({
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col gap-4">
-      <div>
-        <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-          1. Register FDR Instrument
-        </h2>
-        <p className="text-xs text-slate-400 mt-0.5">
-          Initializes <code className="text-slate-300">lifecycle_state = UNATTESTED</code>
-        </p>
-      </div>
+      {canCreate && (
+        <>
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+              1. Register FDR Instrument
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Initializes <code className="text-slate-300">lifecycle_state = UNATTESTED</code>
+            </p>
+          </div>
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-2">
-        <input
-          type="text"
-          value={institutionId}
-          onChange={(e) => setInstitutionId(e.target.value)}
-          placeholder="Institution ID (e.g. INST-001)"
-          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-          required
-        />
-        <input
-          type="text"
-          value={fdrRefNo}
-          onChange={(e) => setFdrRefNo(e.target.value)}
-          placeholder="FDR Ref No (e.g. FDR-2026-001)"
-          className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-          required
-        />
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-3 py-2 text-sm font-medium text-white transition"
-        >
-          {submitting ? 'Registering...' : 'Register Instrument'}
-        </button>
-        {error && <p className="text-xs text-rose-400">{error}</p>}
-      </form>
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-2">
+            <input
+              type="text"
+              value={institutionId}
+              onChange={(e) => setInstitutionId(e.target.value)}
+              placeholder="Institution ID (e.g. INST-001)"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+              required
+            />
+            <input
+              type="text"
+              value={fdrRefNo}
+              onChange={(e) => setFdrRefNo(e.target.value)}
+              placeholder="FDR Ref No (e.g. FDR-2026-001)"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+              required
+            />
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-3 py-2 text-sm font-medium text-white transition"
+            >
+              {submitting ? 'Registering...' : 'Register Instrument'}
+            </button>
+            {error && <p className="text-xs text-rose-400">{error}</p>}
+          </form>
+        </>
+      )}
 
-      <div className="border-t border-slate-800 pt-3 space-y-2">
+      <div className={`${canCreate ? 'border-t border-slate-800 pt-3' : ''} space-y-2`}>
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
             Instruments ({filtered.length})
           </h3>
+          <select
+            value={stateFilter}
+            onChange={(e) => setStateFilter(e.target.value)}
+            className="rounded border border-slate-800 bg-slate-950 px-2 py-1 text-[11px] text-slate-300"
+          >
+            <option value="ALL">All States</option>
+            <option value="UNATTESTED">UNATTESTED</option>
+            <option value="ACTIVE">ACTIVE</option>
+            <option value="RELEASE_REQUESTED">RELEASE_REQUESTED</option>
+            <option value="RELEASED">RELEASED</option>
+          </select>
         </div>
         <input
           type="search"
