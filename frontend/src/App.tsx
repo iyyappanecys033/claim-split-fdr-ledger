@@ -1,35 +1,89 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  getInstrumentDetail,
-  getMe,
-  listInstruments,
-  logout,
-  selectActiveInstitution,
-} from './api';
-import { AdminGovernancePanel } from './components/AdminGovernancePanel';
-import { InstrumentDetailPanel } from './components/InstrumentDetailPanel';
-import { InstrumentListPanel } from './components/InstrumentListPanel';
-import { LedgerFaultPanel } from './components/LedgerFaultPanel';
+import { getMe, listInstruments, logout, verifyLedger } from './api';
 import { LoginPanel } from './components/LoginPanel';
-import { RoleDashboardBanner } from './components/RoleDashboardBanner';
+import { AppShell } from './components/layout/AppShell';
+import {
+  ErrorState,
+  LoadingSkeleton,
+  PermissionDenied,
+} from './components/ui/DesignSystem';
+import {
+  BankVerifiersAdminPage,
+  ProfileSecurityPage,
+  UsersRolesAdminPage,
+} from './pages/AdminPages';
+import { AuditLedgerPage } from './pages/AuditLedgerPage';
+import { FdrDetailPage } from './pages/FdrDetailPage';
+import { FdrRegistryPage } from './pages/FdrRegistryPage';
+import {
+  AttestationConsolePage,
+  GovernanceQueuePage,
+} from './pages/GovernanceQueuesPage';
+import { RoleDashboardPage } from './pages/RoleDashboardPage';
+import { type AppRoute, parseRoute, routeToPath } from './router';
 import type {
   AuthenticatedPrincipal,
-  InstrumentDetail,
   InstrumentSummary,
+  LedgerVerifyResult,
 } from './types';
 
-type WorkspaceTab = 'INSTRUMENTS' | 'ADMIN' | 'LEDGER';
+function breadcrumbForRoute(route: AppRoute): string {
+  switch (route.page) {
+    case 'dashboard':
+      return 'Overview / Dashboard';
+    case 'fdrs':
+      return 'FDR Operations / Registry';
+    case 'fdr-detail':
+      return `FDR Operations / Instrument #${route.id}`;
+    case 'discrepancies':
+      return 'FDR Operations / Discrepancies';
+    case 'attestations':
+      return 'Bank Verification / Attestations';
+    case 'evidence':
+      return 'Bank Verification / Release Evidence';
+    case 'reviews':
+      return 'Release Governance / Review Queue';
+    case 'approvals':
+      return 'Release Governance / Final Approvals';
+    case 'ledger':
+      return 'Audit & Compliance / Decision Ledger';
+    case 'admin-verifiers':
+      return 'Administration / Bank Verifier Keys';
+    case 'admin-users':
+      return 'Administration / Users & Permissions';
+    case 'profile':
+      return 'Account / Profile & Security';
+  }
+}
 
 export default function App() {
   const [principal, setPrincipal] = useState<AuthenticatedPrincipal | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
 
-  const [tab, setTab] = useState<WorkspaceTab>('INSTRUMENTS');
+  const [route, setRoute] = useState<AppRoute>(() =>
+    parseRoute(window.location.pathname),
+  );
+
   const [instruments, setInstruments] = useState<InstrumentSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<InstrumentDetail | null>(null);
-  const [activeInstInput, setActiveInstInput] = useState('');
-  const [instStatusMsg, setInstStatusMsg] = useState<string | null>(null);
+  const [ledgerVerify, setLedgerVerify] = useState<LedgerVerifyResult | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  const navigate = useCallback((next: AppRoute) => {
+    setRoute(next);
+    const targetPath = routeToPath(next);
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, '', targetPath);
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const checkSession = useCallback(async () => {
     try {
@@ -48,217 +102,240 @@ export default function App() {
 
   const isWorkspaceReady = principal !== null && !principal.preMfaSetupOnly;
 
-  const loadList = useCallback(async () => {
-    if (!isWorkspaceReady) return;
+  const loadWorkspaceData = useCallback(async () => {
+    if (!isWorkspaceReady || !principal) return;
+    setDataLoading(true);
+    setDataError(null);
     try {
-      const data = await listInstruments();
-      setInstruments(data);
-    } catch {
+      const list = await listInstruments();
+      setInstruments(list);
+    } catch (err) {
+      setDataError(
+        err instanceof Error ? err.message : 'Unable to load FDR instruments.',
+      );
       setInstruments([]);
+    } finally {
+      setDataLoading(false);
     }
-  }, [isWorkspaceReady]);
 
-  const loadDetail = useCallback(
-    async (id: number | null) => {
-      if (!isWorkspaceReady || id === null) {
-        setDetail(null);
-        return;
-      }
+    const canVerifyLedger = principal.roles.some((r) =>
+      [
+        'AUDITOR',
+        'REGULATOR_REVIEWER',
+        'REGULATOR_APPROVER',
+      ].includes(r),
+    );
+    if (canVerifyLedger) {
       try {
-        const d = await getInstrumentDetail(id);
-        setDetail(d);
+        const verify = await verifyLedger();
+        setLedgerVerify(verify);
       } catch {
-        setDetail(null);
+        setLedgerVerify(null);
       }
-    },
-    [isWorkspaceReady],
-  );
+    } else {
+      setLedgerVerify(null);
+    }
+  }, [isWorkspaceReady, principal]);
 
   useEffect(() => {
-    loadList();
-  }, [loadList]);
-
-  useEffect(() => {
-    loadDetail(selectedId);
-  }, [selectedId, loadDetail]);
-
-  const refreshAll = useCallback(() => {
-    loadList();
-    loadDetail(selectedId);
-  }, [loadList, loadDetail, selectedId]);
+    loadWorkspaceData();
+  }, [loadWorkspaceData]);
 
   async function handleLogout() {
     try {
       await logout();
     } catch {
-      // ignore
+      // ignore network/session errors on sign-out
     }
     setPrincipal(null);
     setInstruments([]);
-    setDetail(null);
-    setSelectedId(null);
-    setTab('INSTRUMENTS');
-  }
-
-  async function handleSwitchInstitution(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeInstInput.trim()) return;
-    try {
-      const res = await selectActiveInstitution(Number(activeInstInput.trim()));
-      setInstStatusMsg(`Active institution #${res.activeInstitutionId}`);
-      refreshAll();
-    } catch (ex) {
-      setInstStatusMsg(ex instanceof Error ? ex.message : 'Switch failed');
-    }
+    setLedgerVerify(null);
+    setDataError(null);
+    navigate({ page: 'dashboard' });
   }
 
   if (!authChecked) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center text-sm">
-        Checking session...
+      <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-4">
+          <LoadingSkeleton rows={4} />
+        </div>
       </div>
     );
   }
 
-  if (!isWorkspaceReady || !principal) {
-    return <LoginPanel preMfaPrincipal={principal} onAuthenticated={checkSession} />;
+  if (!isWorkspaceReady) {
+    return (
+      <LoginPanel
+        preMfaPrincipal={principal?.preMfaSetupOnly ? principal : null}
+        onAuthenticated={() => {
+          checkSession();
+        }}
+      />
+    );
   }
 
   const roles = principal.roles;
-  const canCreateInstrument = roles.includes('INSTITUTION_USER');
-  const isAdmin = roles.some((r) =>
-    ['SUPER_ADMIN', 'SECURITY_ADMIN', 'INSTITUTION_ADMIN'].includes(r),
-  );
-  const canViewLedger = roles.some((r) =>
-    ['AUDITOR', 'REGULATOR_REVIEWER', 'REGULATOR_APPROVER', 'SUPER_ADMIN', 'SECURITY_ADMIN', 'BANK_VERIFIER'].includes(r),
-  );
-  const canSimulateAttestation = roles.includes('BANK_VERIFIER');
+  const hasAny = (...allowed: string[]) =>
+    roles.some((role) => allowed.includes(role));
+
+  function renderPage() {
+    if (dataError && route.page !== 'profile' && route.page !== 'ledger') {
+      return <ErrorState message={dataError} onRetry={loadWorkspaceData} />;
+    }
+
+    if (
+      dataLoading &&
+      instruments.length === 0 &&
+      (route.page === 'dashboard' ||
+        route.page === 'fdrs' ||
+        route.page === 'discrepancies' ||
+        route.page === 'reviews' ||
+        route.page === 'evidence' ||
+        route.page === 'approvals' ||
+        route.page === 'attestations')
+    ) {
+      return <LoadingSkeleton rows={6} />;
+    }
+
+    switch (route.page) {
+      case 'dashboard':
+        return (
+          <RoleDashboardPage
+            principal={principal!}
+            instruments={instruments}
+            ledgerVerify={ledgerVerify}
+            onNavigate={navigate}
+          />
+        );
+      case 'fdrs':
+        return (
+          <FdrRegistryPage
+            instruments={instruments}
+            canCreate={hasAny('INSTITUTION_USER', 'INSTITUTION_ADMIN')}
+            onNavigate={navigate}
+            onRefresh={loadWorkspaceData}
+          />
+        );
+      case 'fdr-detail':
+        return (
+          <FdrDetailPage
+            instrumentId={route.id}
+            userRoles={roles}
+            onNavigate={navigate}
+            onRefreshList={loadWorkspaceData}
+          />
+        );
+      case 'discrepancies':
+        if (
+          !hasAny(
+            'INSTITUTION_USER',
+            'INSTITUTION_ADMIN',
+            'REGULATOR_REVIEWER',
+            'REGULATOR_APPROVER',
+            'AUDITOR',
+          )
+        ) {
+          return <PermissionDenied />;
+        }
+        return (
+          <GovernanceQueuePage
+            title="Discrepancy Watch"
+            subtitle="Monitor claim-vs-attestation mismatches and open governance exceptions."
+            instruments={instruments}
+            filterMode="ALL"
+            onNavigate={navigate}
+          />
+        );
+      case 'attestations':
+        if (!hasAny('BANK_VERIFIER')) {
+          return <PermissionDenied />;
+        }
+        return (
+          <AttestationConsolePage
+            instruments={instruments}
+            onRefresh={loadWorkspaceData}
+          />
+        );
+      case 'evidence':
+        if (!hasAny('BANK_VERIFIER')) {
+          return <PermissionDenied />;
+        }
+        return (
+          <GovernanceQueuePage
+            title="Bank Release Evidence"
+            subtitle="Instruments with pending release requests awaiting independent bank release evidence."
+            instruments={instruments}
+            filterMode="RELEASE_REQUESTED"
+            onNavigate={navigate}
+          />
+        );
+      case 'reviews':
+        if (!hasAny('REGULATOR_REVIEWER')) {
+          return <PermissionDenied />;
+        }
+        return (
+          <GovernanceQueuePage
+            title="Regulatory Review Queue"
+            subtitle="Perform independent regulatory review prior to final release approval."
+            instruments={instruments}
+            filterMode="RELEASE_REQUESTED"
+            onNavigate={navigate}
+          />
+        );
+      case 'approvals':
+        if (!hasAny('REGULATOR_APPROVER')) {
+          return <PermissionDenied />;
+        }
+        return (
+          <GovernanceQueuePage
+            title="Final Approval Queue"
+            subtitle="Authorize final FDR release after bank evidence and independent regulatory review."
+            instruments={instruments}
+            filterMode="RELEASE_REQUESTED"
+            onNavigate={navigate}
+          />
+        );
+      case 'ledger':
+        if (
+          !hasAny(
+            'AUDITOR',
+            'REGULATOR_REVIEWER',
+            'REGULATOR_APPROVER',
+          )
+        ) {
+          return <PermissionDenied />;
+        }
+        return <AuditLedgerPage />;
+      case 'admin-verifiers':
+        if (!hasAny('SUPER_ADMIN', 'SECURITY_ADMIN', 'AUDITOR')) {
+          return <PermissionDenied />;
+        }
+        return <BankVerifiersAdminPage />;
+      case 'admin-users':
+        if (!hasAny('SUPER_ADMIN', 'SECURITY_ADMIN', 'INSTITUTION_ADMIN')) {
+          return <PermissionDenied />;
+        }
+        return <UsersRolesAdminPage />;
+      case 'profile':
+        return (
+          <ProfileSecurityPage
+            principal={principal!}
+            onRefresh={checkSession}
+          />
+        );
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-6">
-      <header className="max-w-7xl mx-auto mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-white">
-            Claim-Split FDR Ledger
-          </h1>
-          <p className="text-xs text-slate-400">
-            DB-backed RBAC &amp; Multi-Tenant ABAC • Claim-Attestation Trust Boundary
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="text-right">
-            <div className="text-xs font-medium text-white">{principal.email}</div>
-            <div className="text-[11px] text-sky-400 font-mono">{roles.join(' • ')}</div>
-          </div>
-          {canCreateInstrument && (
-            <form onSubmit={handleSwitchInstitution} className="flex items-center gap-1">
-              <input
-                value={activeInstInput}
-                onChange={(e) => setActiveInstInput(e.target.value)}
-                placeholder="Inst ID"
-                className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
-              />
-              <button
-                type="submit"
-                className="rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
-              >
-                Switch
-              </button>
-            </form>
-          )}
-          {instStatusMsg && <span className="text-[11px] text-emerald-400">{instStatusMsg}</span>}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-          >
-            Sign Out
-          </button>
-        </div>
-      </header>
-
-      <RoleDashboardBanner principal={principal} instruments={instruments} />
-
-      <nav className="max-w-7xl mx-auto mb-5 flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => setTab('INSTRUMENTS')}
-          className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
-            tab === 'INSTRUMENTS'
-              ? 'bg-sky-600 text-white'
-              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-          }`}
-        >
-          Instruments &amp; Governance
-        </button>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={() => setTab('ADMIN')}
-            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              tab === 'ADMIN'
-                ? 'bg-sky-600 text-white'
-                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-            }`}
-          >
-            Bank Verifiers &amp; Invitations
-          </button>
-        )}
-        {canViewLedger && (
-          <button
-            type="button"
-            onClick={() => setTab('LEDGER')}
-            className={`rounded-lg px-4 py-2 text-xs font-semibold transition ${
-              tab === 'LEDGER'
-                ? 'bg-sky-600 text-white'
-                : 'bg-slate-900 text-slate-300 border border-slate-800 hover:bg-slate-800'
-            }`}
-          >
-            {canSimulateAttestation ? 'Bank Attestations & Decision Ledger' : 'Decision Ledger'}
-          </button>
-        )}
-      </nav>
-
-      {tab === 'INSTRUMENTS' && (
-        <main className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-4">
-            <InstrumentListPanel
-              instruments={instruments}
-              selectedId={selectedId}
-              canCreate={canCreateInstrument}
-              onSelect={(id) => setSelectedId(id)}
-              onCreated={(created) => {
-                setSelectedId(created.id);
-                loadList();
-              }}
-            />
-          </div>
-          <div className="lg:col-span-8">
-            <InstrumentDetailPanel
-              detail={detail}
-              userRoles={roles}
-              onRefresh={refreshAll}
-            />
-          </div>
-        </main>
-      )}
-
-      {tab === 'ADMIN' && isAdmin && (
-        <main className="max-w-7xl mx-auto">
-          <AdminGovernancePanel />
-        </main>
-      )}
-
-      {tab === 'LEDGER' && canViewLedger && (
-        <main className="max-w-7xl mx-auto">
-          <LedgerFaultPanel
-            selectedInstrumentId={selectedId}
-            canSimulateAttestation={canSimulateAttestation}
-            onAfterAttestation={refreshAll}
-          />
-        </main>
-      )}
-    </div>
+    <AppShell
+      principal={principal}
+      currentRoute={route}
+      breadcrumb={breadcrumbForRoute(route)}
+      onNavigate={navigate}
+      onLogout={handleLogout}
+    >
+      {renderPage()}
+    </AppShell>
   );
 }

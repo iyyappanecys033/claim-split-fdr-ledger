@@ -1,0 +1,7 @@
+# Final Changelog — Claim-Split FDR Ledger v1.0
+
+- **Frontend Enterprise UI/UX:** Implemented banking-grade light workspace (`AppShell`, collapsible navy sidebar, 12 routes, role-specific dashboards, FDR Registry, tabbed FDR Detail, Governance queues, Cryptographic Audit Ledger, Admin consoles, and `LoginPanel` auth/MFA flows without seeded quick-fill buttons).
+- **Frontend RBAC & Accessibility:** Aligned `/ledger` visibility with `V4__rbac_roles_permissions.sql` (`BANK_VERIFIER`, `SUPER_ADMIN`, `SECURITY_ADMIN` excluded), added `aria-label`s to search/file inputs, fixed mobile `Sign Out` wrapping, and added semantic headings to all auth tabs.
+- **Extractor Security (`extractor/app/parser.py`):** Replaced unbounded `zlib.decompress` with bounded streaming `zlib.decompressobj()` (`2 MiB` limit) and added 9 PDF decompression security tests (`13/13` passing).
+- **Backend MySQL Concurrency (`FdrService.java`):** Eliminated InnoDB `REQUIRES_NEW` + `PESSIMISTIC_WRITE` self-deadlock on `fk_ledger_instrument` in both `decideRelease` and `reviewRelease` while preserving synchronous `RELEASE_BLOCKED` and `SOD_VIOLATION` audit persistence.
+- **MySQL Testcontainers (`pom.xml`, `application-mysql-it.yml`):** Configured `<api.version>1.44</api.version>`, `fdr.auth.demo-enabled: true` (test profile only), and narrowed `mysql-it` includes to `FdrLedgerIntegrationTest.java` (`6/6` passing on MySQL `8.0.46`).

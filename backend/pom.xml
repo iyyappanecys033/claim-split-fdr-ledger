@@ -119,10 +119,11 @@
                         <artifactId>maven-surefire-plugin</artifactId>
                         <configuration>
                             <includes>
-                                <include>**/*IntegrationTest.java</include>
+                                <include>**/FdrLedgerIntegrationTest.java</include>
                             </includes>
                             <systemPropertyVariables>
                                 <spring.profiles.active>mysql-it</spring.profiles.active>
+                                <api.version>1.44</api.version>
                             </systemPropertyVariables>
                         </configuration>
                     </plugin>

@@ -3,43 +3,36 @@ import {
   acceptInvitation,
   bootstrapActivate,
   bootstrapInit,
+  confirmPasswordReset,
   enrollMfa,
   login,
   logout,
+  requestPasswordReset,
   verifyMfa,
 } from '../api';
 import type { AuthenticatedPrincipal, MfaEnrollOutcome } from '../types';
+import { AlertBanner, StatusBadge } from './ui/DesignSystem';
+import { ShieldCheckIcon } from './ui/Icons';
 
 interface Props {
   preMfaPrincipal: AuthenticatedPrincipal | null;
   onAuthenticated: () => void;
 }
 
-type AuthTab = 'LOGIN' | 'BOOTSTRAP' | 'INVITE';
+type AuthTab = 'LOGIN' | 'INVITE' | 'RESET' | 'BOOTSTRAP';
 
-const SEEDED_ACCOUNTS = [
-  { label: 'Institution', email: 'institution@fdr.local' },
-  { label: 'Reviewer', email: 'reviewer@fdr.local' },
-  { label: 'Approver (MFA)', email: 'approver@fdr.local' },
-  { label: 'Bank Verifier', email: 'bank@fdr.local' },
-  { label: 'Auditor', email: 'auditor@fdr.local' },
-  { label: 'Super Admin (MFA)', email: 'admin@fdr.local' },
-];
-
-export const LoginPanel: React.FC<Props> = ({
-  preMfaPrincipal,
-  onAuthenticated,
-}) => {
+export const LoginPanel: React.FC<Props> = ({ preMfaPrincipal, onAuthenticated }) => {
   const [tab, setTab] = useState<AuthTab>('LOGIN');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
-  const [showAdvancedMfa, setShowAdvancedMfa] = useState(false);
+  const [showMfaInputs, setShowMfaInputs] = useState(false);
 
   // Bootstrap state
-  const [bsEmail, setBsEmail] = useState('superadmin@fdrledger.local');
-  const [bsName, setBsName] = useState('Platform Super Admin');
+  const [bsEmail, setBsEmail] = useState('');
+  const [bsName, setBsName] = useState('');
   const [bsToken, setBsToken] = useState('');
   const [bsPassword, setBsPassword] = useState('');
   const [issuedBootstrapToken, setIssuedBootstrapToken] = useState<string | null>(null);
@@ -48,6 +41,11 @@ export const LoginPanel: React.FC<Props> = ({
   const [invToken, setInvToken] = useState('');
   const [invName, setInvName] = useState('');
   const [invPassword, setInvPassword] = useState('');
+
+  // Password reset state
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetNewPass, setResetNewPass] = useState('');
 
   // MFA enrollment state
   const [mfaData, setMfaData] = useState<MfaEnrollOutcome | null>(null);
@@ -65,11 +63,11 @@ export const LoginPanel: React.FC<Props> = ({
     try {
       const outcome = await login(email.trim(), password, mfaCode.trim(), recoveryCode.trim());
       if (outcome.preMfaSetupOnly) {
-        setMsg('Password verified. Complete mandatory TOTP MFA enrollment to activate your session.');
+        setMsg('Credentials verified. Complete mandatory TOTP MFA enrollment to activate your session.');
       }
       onAuthenticated();
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'Login failed');
+      setErr(ex instanceof Error ? ex.message : 'Authentication failed');
     } finally {
       setBusy(false);
     }
@@ -84,9 +82,9 @@ export const LoginPanel: React.FC<Props> = ({
       const res = await bootstrapInit(bsEmail.trim(), bsName.trim());
       setIssuedBootstrapToken(res.oneTimeActivationToken);
       setBsToken(res.oneTimeActivationToken);
-      setMsg(`Bootstrap initialized for ${res.email}. Complete Step 2 below with the one-time token.`);
+      setMsg(`Bootstrap initialized for ${res.email}. Activate your account in Step 2 below.`);
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'Bootstrap init failed');
+      setErr(ex instanceof Error ? ex.message : 'Bootstrap initialization failed');
     } finally {
       setBusy(false);
     }
@@ -99,7 +97,7 @@ export const LoginPanel: React.FC<Props> = ({
     setBusy(true);
     try {
       const res = await bootstrapActivate(bsToken.trim(), bsPassword);
-      setMsg(`Account status: ${res.status}. Sign in on the Login tab to enroll MFA.`);
+      setMsg(`Account status: ${res.status}. Sign in to complete TOTP MFA enrollment.`);
       setEmail(bsEmail.trim());
       setTab('LOGIN');
     } catch (ex) {
@@ -116,10 +114,41 @@ export const LoginPanel: React.FC<Props> = ({
     setBusy(true);
     try {
       const res = await acceptInvitation(invToken.trim(), invName.trim(), invPassword);
-      setMsg(`Invitation accepted (status: ${res.status}). You can now sign in.`);
+      setMsg(`Invitation accepted (status: ${res.status}). Sign in to continue.`);
       setTab('LOGIN');
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Invitation acceptance failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePasswordResetReq(e: React.FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setMsg(null);
+    setBusy(true);
+    try {
+      await requestPasswordReset(resetEmail.trim());
+      setMsg('If the account exists, a password reset token has been issued.');
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Password reset request failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePasswordResetConfirm(e: React.FormEvent) {
+    e.preventDefault();
+    setErr(null);
+    setMsg(null);
+    setBusy(true);
+    try {
+      await confirmPasswordReset(resetToken.trim(), resetNewPass);
+      setMsg('Password updated and active sessions revoked. You may now sign in.');
+      setTab('LOGIN');
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Password reset confirmation failed');
     } finally {
       setBusy(false);
     }
@@ -133,7 +162,7 @@ export const LoginPanel: React.FC<Props> = ({
       const data = await enrollMfa();
       setMfaData(data);
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'MFA enrollment failed');
+      setErr(ex instanceof Error ? ex.message : 'MFA enrollment initialization failed');
     } finally {
       setBusy(false);
     }
@@ -149,7 +178,7 @@ export const LoginPanel: React.FC<Props> = ({
       setMfaData(null);
       onAuthenticated();
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : 'MFA verification failed');
+      setErr(ex instanceof Error ? ex.message : 'TOTP verification failed');
     } finally {
       setBusy(false);
     }
@@ -160,61 +189,72 @@ export const LoginPanel: React.FC<Props> = ({
     onAuthenticated();
   }
 
-  // Mandatory MFA setup view for PRE_MFA_SETUP sessions
+  // Mandatory MFA enrollment view for PRE_MFA_SETUP sessions
   if (preMfaPrincipal && preMfaPrincipal.preMfaSetupOnly) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900/90 p-6 shadow-2xl space-y-5">
-          <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+      <div className="min-h-screen bg-[#F5F7FA] flex items-center justify-center p-4">
+        <div className="w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm space-y-5">
+          <div className="flex items-start justify-between gap-3 border-b border-[#E2E8F0] pb-4">
             <div>
-              <span className="inline-block rounded-full bg-amber-950/80 border border-amber-700/70 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
-                PRE_MFA_SETUP
-              </span>
-              <h1 className="text-lg font-bold text-white mt-2">Mandatory TOTP MFA Setup</h1>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Signed in as <span className="text-sky-300 font-mono">{preMfaPrincipal.email}</span> (
-                {preMfaPrincipal.roles.join(', ')})
+              <StatusBadge label="MFA ENROLLMENT REQUIRED" tone="warning" />
+              <h1 className="mt-2 text-lg font-bold text-[#14243A]">
+                Configure Two-Factor Authentication
+              </h1>
+              <p className="mt-1 text-xs text-[#64748B]">
+                Signed in as <span className="font-semibold text-[#172033]">{preMfaPrincipal.email}</span>{' '}
+                ({preMfaPrincipal.roles.join(', ')})
               </p>
             </div>
             <button
               type="button"
               onClick={handleLogoutPreMfa}
-              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+              className="rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold text-[#14243A] hover:bg-slate-50"
             >
               Sign Out
             </button>
           </div>
 
           {!mfaData ? (
-            <div className="space-y-3">
-              <p className="text-xs text-slate-300 leading-relaxed">
-                Privileged roles require TOTP multi-factor authentication before accessing FDR governance endpoints.
+            <div className="space-y-4">
+              <p className="text-xs leading-relaxed text-[#64748B]">
+                Privileged governance roles require hardware or app-based TOTP verification before
+                accessing institutional FDR records, bank verifier keys, or release approvals.
               </p>
               <button
                 type="button"
                 disabled={busy}
                 onClick={handleStartMfaEnroll}
-                className="w-full rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white"
+                className="w-full rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white"
               >
-                {busy ? 'Generating...' : 'Generate TOTP Secret & Recovery Codes'}
+                {busy ? 'Generating TOTP Secret...' : 'Begin TOTP MFA Enrollment'}
               </button>
             </div>
           ) : (
             <form onSubmit={handleVerifyMfa} className="space-y-4">
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2 text-xs">
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F5F7FA] p-4 space-y-3 text-xs">
                 <div>
-                  <span className="text-slate-400">Base32 Secret:</span>{' '}
-                  <code className="text-emerald-300 font-mono select-all">{mfaData.base32Secret}</code>
-                </div>
-                <div className="break-all">
-                  <span className="text-slate-400">Provisioning URI:</span>{' '}
-                  <code className="text-sky-300 font-mono text-[11px] select-all">{mfaData.provisioningUri}</code>
+                  <div className="font-semibold text-[#14243A]">1. Manual Secret Key (Base32)</div>
+                  <code className="mt-1 block rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 font-mono text-[#0369A1] select-all">
+                    {mfaData.base32Secret}
+                  </code>
                 </div>
                 <div>
-                  <span className="text-slate-400">One-Time Recovery Codes:</span>
-                  <div className="mt-1 grid grid-cols-2 gap-1 font-mono text-[11px] text-amber-200">
+                  <div className="font-semibold text-[#14243A]">2. Authenticator URI</div>
+                  <code className="mt-1 block break-all rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#64748B] select-all">
+                    {mfaData.provisioningUri}
+                  </code>
+                </div>
+                <div>
+                  <div className="font-semibold text-[#14243A]">3. One-Time Recovery Codes</div>
+                  <p className="text-[11px] text-[#64748B] mb-1.5">
+                    Store these offline. Each code can only be used once.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
                     {mfaData.recoveryCodes.map((c) => (
-                      <div key={c} className="rounded bg-slate-900 px-2 py-1 border border-slate-800">
+                      <div
+                        key={c}
+                        className="rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[#172033]"
+                      >
                         {c}
                       </div>
                     ))}
@@ -223,124 +263,197 @@ export const LoginPanel: React.FC<Props> = ({
               </div>
 
               <div>
-                <label className="block text-xs text-slate-300 mb-1">Enter 6-Digit TOTP Code</label>
+                <label htmlFor="enroll-totp" className="block text-xs font-semibold text-[#14243A] mb-1">
+                  Enter 6-Digit Verification Code *
+                </label>
                 <input
+                  id="enroll-totp"
+                  inputMode="numeric"
                   value={enrollTotp}
                   onChange={(e) => setEnrollTotp(e.target.value)}
-                  placeholder="123456"
+                  placeholder="000000"
                   required
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono tracking-widest text-white"
+                  className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm font-mono tracking-widest text-[#172033]"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white"
+                className="w-full rounded-lg bg-[#15803D] hover:bg-emerald-800 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white"
               >
-                {busy ? 'Verifying...' : 'Verify & Activate Session'}
+                {busy ? 'Verifying Code...' : 'Verify & Activate Session'}
               </button>
             </form>
           )}
 
-          {err && (
-            <div className="rounded-lg border border-rose-800 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
-              {err}
-            </div>
-          )}
-          {msg && (
-            <div className="rounded-lg border border-emerald-800 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-200">
-              {msg}
-            </div>
-          )}
+          {err && <AlertBanner tone="danger" title="MFA Error" detail={err} />}
+          {msg && <AlertBanner tone="success" title="Status" detail={msg} />}
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-5">
-        <div className="text-center space-y-1.5">
-          <div className="inline-flex items-center gap-2 rounded-full border border-sky-800/70 bg-sky-950/50 px-3 py-1 text-[11px] font-medium text-sky-300">
-            Claim-Split Governance
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-[#F5F7FA]">
+      {/* Deep Navy Branding Panel */}
+      <div className="lg:col-span-5 bg-[#0B1728] text-white p-8 md:p-12 flex flex-col justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB] text-white">
+            <ShieldCheckIcon className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Claim-Split FDR Ledger</h1>
-          <p className="text-xs text-slate-400">
-            Session-authenticated institutional FDR governance, bank attestation &amp; hash-chained audit ledger
-          </p>
+          <div>
+            <div className="text-base font-bold tracking-tight">Claim-Split FDR Ledger</div>
+            <div className="text-xs text-slate-400">Institutional Governance &amp; Audit Platform</div>
+          </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 shadow-2xl overflow-hidden">
-          <div className="grid grid-cols-3 border-b border-slate-800 text-xs font-medium">
-            {(['LOGIN', 'BOOTSTRAP', 'INVITE'] as AuthTab[]).map((t) => (
+        <div className="my-10 space-y-6">
+          <h1 className="text-2xl md:text-3xl font-bold leading-tight text-white">
+            Independent Financial Verification &amp; Tamper-Evident Governance
+          </h1>
+          <p className="text-sm leading-relaxed text-slate-300">
+            Enforces strict separation between institution-submitted deposit claims, untrusted OCR
+            drafts, and cryptographically signed bank attestations.
+          </p>
+          <ul className="space-y-3 text-xs text-slate-300">
+            <li className="flex items-center gap-2.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              Server-side RBAC, multi-tenant ABAC &amp; mandatory TOTP MFA
+            </li>
+            <li className="flex items-center gap-2.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+              Three-person release governance (Requester ≠ Reviewer ≠ Approver)
+            </li>
+            <li className="flex items-center gap-2.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              SHA-256 hash-chained decision ledger with serialized head locking
+            </li>
+          </ul>
+        </div>
+
+        <div className="text-[11px] text-slate-400 border-t border-[#233A55] pt-4">
+          Protected by Spring Session JDBC, CSRF token validation &amp; Argon2id credentials.
+        </div>
+      </div>
+
+      {/* Light Enterprise Login Workspace */}
+      <div className="lg:col-span-7 flex items-center justify-center p-6 md:p-12">
+        <div className="w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white shadow-sm overflow-hidden">
+          <div className="grid grid-cols-4 border-b border-[#E2E8F0] bg-slate-50 text-xs font-semibold">
+            {(
+              [
+                ['LOGIN', 'Sign In'],
+                ['INVITE', 'Accept Invite'],
+                ['RESET', 'Reset'],
+                ['BOOTSTRAP', 'Bootstrap'],
+              ] as [AuthTab, string][]
+            ).map(([key, label]) => (
               <button
-                key={t}
+                key={key}
                 type="button"
                 onClick={() => {
-                  setTab(t);
+                  setTab(key);
                   setErr(null);
                   setMsg(null);
                 }}
                 className={`py-3 transition ${
-                  tab === t
-                    ? 'bg-slate-800/80 text-sky-300 border-b-2 border-sky-400'
-                    : 'text-slate-400 hover:text-slate-200'
+                  tab === key
+                    ? 'bg-white text-[#2563EB] border-b-2 border-[#2563EB]'
+                    : 'text-[#64748B] hover:text-[#172033]'
                 }`}
               >
-                {t === 'LOGIN' ? 'Sign In' : t === 'BOOTSTRAP' ? 'Bootstrap' : 'Accept Invite'}
+                {label}
               </button>
             ))}
           </div>
 
-          <div className="p-6 space-y-4">
+          <div className="p-6 md:p-8 space-y-5">
             {tab === 'LOGIN' && (
-              <form onSubmit={handleLogin} className="space-y-3.5">
+              <form onSubmit={handleLogin} className="space-y-4">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Email Address</label>
+                  <h2 className="text-lg font-bold text-[#14243A]">Sign in to your account</h2>
+                  <p className="text-xs text-[#64748B] mt-0.5">
+                    Enter your institutional or regulatory credentials.
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="login-email" className="block text-xs font-semibold text-[#14243A] mb-1">
+                    Email Address *
+                  </label>
                   <input
+                    id="login-email"
                     type="email"
                     required
+                    autoComplete="username"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="user@institution.local"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                    placeholder="name@organization.org"
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#172033] focus:border-[#2563EB]"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
-                  />
+                  <label htmlFor="login-password" className="block text-xs font-semibold text-[#14243A] mb-1">
+                    Password *
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 pr-14 text-sm text-[#172033] focus:border-[#2563EB]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-[#64748B] hover:text-[#14243A]"
+                    >
+                      {showPassword ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
                 </div>
 
                 <div>
                   <button
                     type="button"
-                    onClick={() => setShowAdvancedMfa((v) => !v)}
-                    className="text-[11px] text-sky-400 hover:underline"
+                    onClick={() => setShowMfaInputs((v) => !v)}
+                    className="text-xs font-medium text-[#2563EB] hover:underline"
                   >
-                    {showAdvancedMfa ? 'Hide MFA / Recovery Code' : 'Have TOTP MFA or Recovery Code?'}
+                    {showMfaInputs ? 'Hide TOTP / Recovery fields' : 'Sign in with TOTP MFA or recovery code'}
                   </button>
-                  {showAdvancedMfa && (
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      <input
-                        value={mfaCode}
-                        onChange={(e) => setMfaCode(e.target.value)}
-                        placeholder="6-digit TOTP"
-                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-white"
-                      />
-                      <input
-                        value={recoveryCode}
-                        onChange={(e) => setRecoveryCode(e.target.value)}
-                        placeholder="Recovery code"
-                        className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-white"
-                      />
+                  {showMfaInputs && (
+                    <div className="mt-2 grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label htmlFor="login-totp" className="block text-[11px] font-medium text-[#64748B] mb-1">
+                          TOTP Code
+                        </label>
+                        <input
+                          id="login-totp"
+                          inputMode="numeric"
+                          value={mfaCode}
+                          onChange={(e) => setMfaCode(e.target.value)}
+                          placeholder="6-digit code"
+                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-mono text-[#172033]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="login-recovery" className="block text-[11px] font-medium text-[#64748B] mb-1">
+                          Recovery Code
+                        </label>
+                        <input
+                          id="login-recovery"
+                          value={recoveryCode}
+                          onChange={(e) => setRecoveryCode(e.target.value)}
+                          placeholder="One-time code"
+                          className="w-full rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-mono text-[#172033]"
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -348,75 +461,152 @@ export const LoginPanel: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition"
+                  className="w-full rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white transition"
                 >
-                  {busy ? 'Signing in...' : 'Sign In'}
+                  {busy ? 'Authenticating...' : 'Sign In'}
                 </button>
-                <div className="border-t border-slate-800 pt-3 space-y-2">
-                  <div className="text-[11px] text-slate-400">
-                    Quick-fill MySQL seeded RBAC account (<code className="text-slate-300">FdrLedger@2026</code>):
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {SEEDED_ACCOUNTS.map((acc) => (
-                      <button
-                        key={acc.email}
-                        type="button"
-                        onClick={() => {
-                          setEmail(acc.email);
-                          setPassword('FdrLedger@2026');
-                        }}
-                        className="rounded-md border border-slate-700 bg-slate-950 hover:border-sky-500 px-2 py-1 text-[11px] text-slate-200 transition"
-                      >
-                        {acc.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </form>
+            )}
+
+            {tab === 'INVITE' && (
+              <form onSubmit={handleAcceptInvite} className="space-y-3.5">
+                <div>
+                  <h2 className="text-lg font-bold text-[#14243A]">Accept Invitation</h2>
+                  <p className="text-xs text-[#64748B]">Activate your invited governance account.</p>
+                </div>
+                <input
+                  required
+                  value={invToken}
+                  onChange={(e) => setInvToken(e.target.value)}
+                  placeholder="Invitation Token"
+                  className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs font-mono text-[#172033]"
+                />
+                <input
+                  required
+                  value={invName}
+                  onChange={(e) => setInvName(e.target.value)}
+                  placeholder="Full Name"
+                  className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
+                />
+                <input
+                  type="password"
+                  required
+                  value={invPassword}
+                  onChange={(e) => setInvPassword(e.target.value)}
+                  placeholder="Password (12+ characters)"
+                  className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full rounded-lg bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 px-4 py-2.5 text-xs font-semibold text-white"
+                >
+                  {busy ? 'Activating...' : 'Accept Invitation'}
+                </button>
+              </form>
+            )}
+
+            {tab === 'RESET' && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-lg font-bold text-[#14243A]">Reset Password</h2>
+                  <p className="text-xs text-[#64748B]">Request and confirm a secure password reset token.</p>
+                </div>
+                <form onSubmit={handlePasswordResetReq} className="space-y-2.5">
+                  <div className="text-xs font-bold text-[#14243A]">Step 1: Request Password Reset</div>
+                  <input
+                    type="email"
+                    required
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="Account email"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full rounded-lg border border-[#E2E8F0] bg-slate-50 hover:bg-slate-100 px-3 py-2 text-xs font-semibold text-[#14243A]"
+                  >
+                    Request Reset Token
+                  </button>
+                </form>
+
+                <form onSubmit={handlePasswordResetConfirm} className="space-y-2.5 border-t border-[#E2E8F0] pt-3">
+                  <div className="text-xs font-bold text-[#14243A]">Step 2: Confirm Reset</div>
+                  <input
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Reset Token"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs font-mono text-[#172033]"
+                  />
+                  <input
+                    type="password"
+                    required
+                    value={resetNewPass}
+                    onChange={(e) => setResetNewPass(e.target.value)}
+                    placeholder="New Password (12+ chars)"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full rounded-lg bg-[#2563EB] hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white"
+                  >
+                    Update Password
+                  </button>
+                </form>
+              </div>
             )}
 
             {tab === 'BOOTSTRAP' && (
               <div className="space-y-4">
+                <div>
+                  <h2 className="text-lg font-bold text-[#14243A]">Platform Bootstrap</h2>
+                  <p className="text-xs text-[#64748B]">One-time initial SUPER_ADMIN provisioning.</p>
+                </div>
                 <form onSubmit={handleBootstrapInit} className="space-y-2.5">
-                  <div className="text-xs font-semibold text-slate-300">Step 1: Initialize SUPER_ADMIN</div>
+                  <div className="text-xs font-bold text-[#14243A]">Step 1: Initialize Platform Admin</div>
                   <input
                     type="email"
                     required
                     value={bsEmail}
                     onChange={(e) => setBsEmail(e.target.value)}
-                    placeholder="superadmin@fdrledger.local"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                    placeholder="admin@organization.org"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
                   />
                   <input
                     required
                     value={bsName}
                     onChange={(e) => setBsName(e.target.value)}
                     placeholder="Full Name"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
                   />
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white"
+                    className="w-full rounded-lg bg-[#14243A] hover:bg-[#233A55] disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white"
                   >
-                    Initialize Bootstrap (Requires BOOTSTRAP_ENABLED=true)
+                    Initialize Bootstrap
                   </button>
                 </form>
 
                 {issuedBootstrapToken && (
-                  <div className="rounded-lg border border-amber-700/60 bg-amber-950/40 p-2.5 text-[11px] text-amber-200 break-all">
-                    One-Time Token: <code className="font-mono select-all">{issuedBootstrapToken}</code>
-                  </div>
+                  <AlertBanner
+                    tone="warning"
+                    title="One-Time Activation Token"
+                    detail={issuedBootstrapToken}
+                  />
                 )}
 
-                <form onSubmit={handleBootstrapActivate} className="space-y-2.5 border-t border-slate-800 pt-3">
-                  <div className="text-xs font-semibold text-slate-300">Step 2: Activate with Token</div>
+                <form onSubmit={handleBootstrapActivate} className="space-y-2.5 border-t border-[#E2E8F0] pt-3">
+                  <div className="text-xs font-bold text-[#14243A]">Step 2: Set Password</div>
                   <input
                     required
                     value={bsToken}
                     onChange={(e) => setBsToken(e.target.value)}
                     placeholder="Activation Token"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs font-mono text-[#172033]"
                   />
                   <input
                     type="password"
@@ -424,83 +614,21 @@ export const LoginPanel: React.FC<Props> = ({
                     value={bsPassword}
                     onChange={(e) => setBsPassword(e.target.value)}
                     placeholder="Strong Password (12+ chars)"
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                    className="w-full rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs text-[#172033]"
                   />
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white"
+                    className="w-full rounded-lg bg-[#15803D] hover:bg-emerald-800 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white"
                   >
-                    Set Password &amp; Activate
+                    Activate Administrator
                   </button>
                 </form>
               </div>
             )}
 
-            {tab === 'INVITE' && (
-              <form onSubmit={handleAcceptInvite} className="space-y-3">
-                <input
-                  required
-                  value={invToken}
-                  onChange={(e) => setInvToken(e.target.value)}
-                  placeholder="Invitation Token"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono text-white"
-                />
-                <input
-                  required
-                  value={invName}
-                  onChange={(e) => setInvName(e.target.value)}
-                  placeholder="Full Name"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-                <input
-                  type="password"
-                  required
-                  value={invPassword}
-                  onChange={(e) => setInvPassword(e.target.value)}
-                  placeholder="Strong Password (12+ chars)"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 px-3 py-2 text-xs font-semibold text-white"
-                >
-                  Accept Invitation
-                </button>
-                <div className="border-t border-slate-800 pt-3 space-y-2">
-                  <div className="text-[11px] text-slate-400">
-                    Quick-fill MySQL seeded RBAC account (<code className="text-slate-300">FdrLedger@2026</code>):
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {SEEDED_ACCOUNTS.map((acc) => (
-                      <button
-                        key={acc.email}
-                        type="button"
-                        onClick={() => {
-                          setEmail(acc.email);
-                          setPassword('FdrLedger@2026');
-                        }}
-                        className="rounded-md border border-slate-700 bg-slate-950 hover:border-sky-500 px-2 py-1 text-[11px] text-slate-200 transition"
-                      >
-                        {acc.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </form>
-            )}
-
-            {err && (
-              <div className="rounded-lg border border-rose-800 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
-                {err}
-              </div>
-            )}
-            {msg && (
-              <div className="rounded-lg border border-emerald-800 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-200">
-                {msg}
-              </div>
-            )}
+            {err && <AlertBanner tone="danger" title="Authentication Error" detail={err} />}
+            {msg && <AlertBanner tone="success" title="Update" detail={msg} />}
           </div>
         </div>
       </div>

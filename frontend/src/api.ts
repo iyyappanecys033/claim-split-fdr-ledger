@@ -161,6 +161,23 @@ export function selectActiveInstitution(
   });
 }
 
+export function requestPasswordReset(email: string): Promise<Record<string, unknown>> {
+  return request('/api/auth/password-reset/request', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function confirmPasswordReset(
+  token: string,
+  newPassword: string,
+): Promise<{ status: string }> {
+  return request('/api/auth/password-reset/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ token, newPassword }),
+  });
+}
+
 // --- FDR Instruments & Governance ---
 
 export function listInstruments(): Promise<InstrumentSummary[]> {

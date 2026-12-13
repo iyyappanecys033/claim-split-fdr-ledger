@@ -14,7 +14,9 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
@@ -40,6 +42,7 @@ public class FdrService {
     private final LifecycleStateMachine stateMachine;
     private final LedgerService ledgerService;
     private final TenantAccessService tenantAccessService;
+    private final TransactionTemplate txTemplate;
 
     public FdrService(
             FdrInstrumentRepository instrumentRepository,
@@ -56,7 +59,8 @@ public class FdrService {
             DiscrepancySyncService discrepancySyncService,
             LifecycleStateMachine stateMachine,
             LedgerService ledgerService,
-            TenantAccessService tenantAccessService
+            TenantAccessService tenantAccessService,
+            PlatformTransactionManager transactionManager
     ) {
         this.instrumentRepository = instrumentRepository;
         this.institutionRepository = institutionRepository;
@@ -73,6 +77,7 @@ public class FdrService {
         this.stateMachine = stateMachine;
         this.ledgerService = ledgerService;
         this.tenantAccessService = tenantAccessService;
+        this.txTemplate = new TransactionTemplate(transactionManager);
     }
 
     @PreAuthorize("@authz.hasPermission('FDR_CREATE')")
@@ -263,7 +268,6 @@ public class FdrService {
     }
 
     @PreAuthorize("@authz.hasPermission('RELEASE_REVIEW')")
-    @Transactional
     public InstrumentSummaryResponse reviewRelease(Long instrumentId, ReleaseDecisionRequest req, HttpSession session) {
         AuthenticatedPrincipal principal = tenantAccessService.currentPrincipalOrNull();
         if (principal == null) {
@@ -273,217 +277,237 @@ public class FdrService {
             throw new DomainException(HttpStatus.BAD_REQUEST, "Invalid Decision", "Review decision must be APPROVED or REJECTED");
         }
 
-        UserEntity reviewer = requireActiveUser(principal.userId());
-        tenantAccessService.findInstrumentInScopeOrThrow(instrumentId, principal, session);
-        FdrInstrumentEntity inst = lockInstrumentOrThrow(instrumentId);
+        try {
+            return txTemplate.execute(status -> {
+                UserEntity reviewer = requireActiveUser(principal.userId());
+                tenantAccessService.findInstrumentInScopeOrThrow(instrumentId, principal, session);
+                FdrInstrumentEntity inst = lockInstrumentOrThrow(instrumentId);
 
-        if (inst.getLifecycleState() != LifecycleState.RELEASE_REQUESTED) {
-            throw new DomainException(HttpStatus.CONFLICT, "Invalid State", "Instrument must be in RELEASE_REQUESTED state");
+                if (inst.getLifecycleState() != LifecycleState.RELEASE_REQUESTED) {
+                    throw new DomainException(HttpStatus.CONFLICT, "Invalid State", "Instrument must be in RELEASE_REQUESTED state");
+                }
+
+                ReleaseGovernanceCaseEntity govCase = governanceCaseRepository
+                        .findTopByInstrumentIdAndStatusOrderByIdDesc(instrumentId, ReleaseGovernanceStatus.REQUESTED)
+                        .orElseThrow(() -> new DomainException(HttpStatus.CONFLICT, "Conflict", "No pending release request governance case found"));
+
+                if (Objects.equals(govCase.getRequesterUserId(), reviewer.getId())) {
+                    throw new ReleaseBlockedException(
+                            new DomainException(HttpStatus.FORBIDDEN, "Separation of Duties Violation",
+                                    "Requester cannot review their own release request"),
+                            "SOD_VIOLATION_REQUESTER_IS_REVIEWER",
+                            reviewer.getId(),
+                            Map.of("instrumentId", instrumentId, "reason", "SOD_VIOLATION_REQUESTER_IS_REVIEWER", "actorUserId", reviewer.getId()),
+                            true,
+                            "REVIEW",
+                            Map.of("stage", "REVIEW", "requesterUserId", govCase.getRequesterUserId())
+                    );
+                }
+
+                requireActiveUser(govCase.getRequesterUserId());
+
+                Instant now = Instant.now();
+                govCase.setReviewerUserId(reviewer.getId());
+                govCase.setReviewDecision(req.decision());
+                govCase.setReviewReason(req.reason());
+                govCase.setReviewedAt(now);
+                govCase.setStatus(req.decision() == ReleaseDecisionType.APPROVED
+                        ? ReleaseGovernanceStatus.REVIEWED_APPROVED
+                        : ReleaseGovernanceStatus.REVIEW_REJECTED);
+                governanceCaseRepository.save(govCase);
+
+                String eventType = req.decision() == ReleaseDecisionType.APPROVED
+                        ? "RELEASE_REVIEWED"
+                        : "RELEASE_REVIEW_REJECTED";
+                ledgerService.append(instrumentId, eventType, Map.of(
+                        "reviewerUserId", reviewer.getId(),
+                        "requesterUserId", govCase.getRequesterUserId(),
+                        "decision", req.decision().name(),
+                        "reason", req.reason() != null ? req.reason() : ""
+                ));
+
+                return toSummary(inst);
+            });
+        } catch (ReleaseBlockedException ex) {
+            recordReleaseBlockedAfterRollback(instrumentId, ex);
+            throw ex.domainException;
         }
-
-        ReleaseGovernanceCaseEntity govCase = governanceCaseRepository
-                .findTopByInstrumentIdAndStatusOrderByIdDesc(instrumentId, ReleaseGovernanceStatus.REQUESTED)
-                .orElseThrow(() -> new DomainException(HttpStatus.CONFLICT, "Conflict", "No pending release request governance case found"));
-
-        if (Objects.equals(govCase.getRequesterUserId(), reviewer.getId())) {
-            ledgerService.appendInNewTransaction(instrumentId, "RELEASE_BLOCKED", Map.of(
-                    "reason", "SOD_VIOLATION_REQUESTER_IS_REVIEWER",
-                    "actorUserId", reviewer.getId()
-            ));
-            securityAuditService.recordSecurityEventInNewTx(
-                    reviewer.getId(), "SOD_VIOLATION", "HIGH", "FDR_INSTRUMENT", String.valueOf(instrumentId),
-                    Map.of("stage", "REVIEW", "requesterUserId", govCase.getRequesterUserId())
-            );
-            throw new DomainException(HttpStatus.FORBIDDEN, "Separation of Duties Violation",
-                    "Requester cannot review their own release request");
-        }
-
-        requireActiveUser(govCase.getRequesterUserId());
-
-        Instant now = Instant.now();
-        govCase.setReviewerUserId(reviewer.getId());
-        govCase.setReviewDecision(req.decision());
-        govCase.setReviewReason(req.reason());
-        govCase.setReviewedAt(now);
-        govCase.setStatus(req.decision() == ReleaseDecisionType.APPROVED
-                ? ReleaseGovernanceStatus.REVIEWED_APPROVED
-                : ReleaseGovernanceStatus.REVIEW_REJECTED);
-        governanceCaseRepository.save(govCase);
-
-        String eventType = req.decision() == ReleaseDecisionType.APPROVED
-                ? "RELEASE_REVIEWED"
-                : "RELEASE_REVIEW_REJECTED";
-        ledgerService.append(instrumentId, eventType, Map.of(
-                "reviewerUserId", reviewer.getId(),
-                "requesterUserId", govCase.getRequesterUserId(),
-                "decision", req.decision().name(),
-                "reason", req.reason() != null ? req.reason() : ""
-        ));
-
-        return toSummary(inst);
     }
 
     @PreAuthorize("@authz.hasPermission('RELEASE_APPROVE')")
-    @Transactional
     public InstrumentSummaryResponse decideRelease(Long instrumentId, ReleaseDecisionRequest req, ActorContext actor, HttpSession session) {
         AuthenticatedPrincipal principal = tenantAccessService.currentPrincipalOrNull();
         if (req.decision() == ReleaseDecisionType.REQUESTED) {
             throw new DomainException(HttpStatus.BAD_REQUEST, "Invalid Decision", "Decision must be APPROVED or REJECTED");
         }
 
-        if (principal == null) {
-            requireRole(actor, Role.REGULATOR_APPROVER);
-            FdrInstrumentEntity inst = lockInstrumentOrThrow(instrumentId);
-            if (req.decision() == ReleaseDecisionType.REJECTED) {
+        try {
+            return txTemplate.execute(status -> {
+                if (principal == null) {
+                    requireRole(actor, Role.REGULATOR_APPROVER);
+                    FdrInstrumentEntity inst = lockInstrumentOrThrow(instrumentId);
+                    if (req.decision() == ReleaseDecisionType.REJECTED) {
+                        ReleaseApprovalEntity approval = new ReleaseApprovalEntity();
+                        approval.setInstrumentId(instrumentId);
+                        approval.setApproverId(actor.actorId());
+                        approval.setDecision(ReleaseDecisionType.REJECTED);
+                        approval.setReason(req.reason());
+                        releaseApprovalRepository.save(approval);
+
+                        ledgerService.append(instrumentId, "RELEASE_REJECTED", Map.of(
+                                "actorId", actor.actorId(),
+                                "instrumentId", instrumentId,
+                                "reason", req.reason() == null ? "" : req.reason()
+                        ));
+                        return toSummary(inst);
+                    }
+                    throw new ReleaseBlockedException(
+                            new DomainException(
+                                    HttpStatus.CONFLICT,
+                                    "Release Gate Failed",
+                                    "Release approval requires authenticated three-person governance and verified bank release evidence"
+                            ),
+                            "MISSING_GOVERNANCE_AND_EVIDENCE",
+                            null,
+                            Map.of("reason", "MISSING_GOVERNANCE_AND_EVIDENCE", "actorId", actor.actorId()),
+                            false,
+                            null,
+                            null
+                    );
+                }
+
+                UserEntity approver = requireActiveUser(principal.userId());
+                tenantAccessService.findInstrumentInScopeOrThrow(instrumentId, principal, session);
+                FdrInstrumentEntity inst = lockInstrumentOrThrow(instrumentId);
+
+                if (inst.getLifecycleState() != LifecycleState.RELEASE_REQUESTED) {
+                    throw blocked(HttpStatus.CONFLICT, "Conflict", "Instrument must be in RELEASE_REQUESTED state",
+                            instrumentId, approver.getId(), "INVALID_LIFECYCLE_STATE");
+                }
+
+                ReleaseGovernanceCaseEntity govCase = governanceCaseRepository
+                        .findTopByInstrumentIdOrderByIdDesc(instrumentId)
+                        .orElseThrow(() -> blocked(HttpStatus.CONFLICT, "Conflict",
+                                "No release governance case found for instrument",
+                                instrumentId, approver.getId(), "MISSING_GOVERNANCE_CASE"));
+
+                if (req.decision() == ReleaseDecisionType.REJECTED) {
+                    Instant now = Instant.now();
+                    govCase.setApproverUserId(approver.getId());
+                    govCase.setApprovalDecision(ReleaseDecisionType.REJECTED);
+                    govCase.setApprovalReason(req.reason());
+                    govCase.setDecidedAt(now);
+                    govCase.setStatus(ReleaseGovernanceStatus.REJECTED);
+                    governanceCaseRepository.save(govCase);
+
+                    ReleaseApprovalEntity approval = new ReleaseApprovalEntity();
+                    approval.setInstrumentId(instrumentId);
+                    approval.setApproverId(String.valueOf(approver.getId()));
+                    approval.setDecision(ReleaseDecisionType.REJECTED);
+                    approval.setReason(req.reason());
+                    releaseApprovalRepository.save(approval);
+
+                    ledgerService.append(instrumentId, "RELEASE_REJECTED", Map.of(
+                            "approverUserId", approver.getId(),
+                            "instrumentId", instrumentId,
+                            "reason", req.reason() == null ? "" : req.reason()
+                    ));
+                    return toSummary(inst);
+                }
+
+                if (govCase.getStatus() != ReleaseGovernanceStatus.REVIEWED_APPROVED) {
+                    throw blocked(HttpStatus.CONFLICT, "Conflict",
+                            "Release requires an independent approved regulatory review before final decision",
+                            instrumentId, approver.getId(), "INDEPENDENT_REVIEW_NOT_APPROVED");
+                }
+
+                Long requesterId = govCase.getRequesterUserId();
+                Long reviewerId = govCase.getReviewerUserId();
+                Long approverId = approver.getId();
+
+                if (requesterId == null || reviewerId == null) {
+                    throw blocked(HttpStatus.CONFLICT, "Conflict",
+                            "Requester and reviewer identities are required",
+                            instrumentId, approverId, "MISSING_ACTOR_IDENTITY");
+                }
+
+                if (Objects.equals(requesterId, reviewerId)
+                        || Objects.equals(requesterId, approverId)
+                        || Objects.equals(reviewerId, approverId)) {
+                    throw new ReleaseBlockedException(
+                            new DomainException(HttpStatus.FORBIDDEN, "Separation of Duties Violation",
+                                    "Requester, reviewer, and approver must be three distinct active users"),
+                            "SOD_VIOLATION",
+                            approverId,
+                            Map.of("instrumentId", instrumentId, "actorUserId", approverId, "reason", "SOD_VIOLATION"),
+                            true,
+                            "DECISION",
+                            Map.of("requesterUserId", requesterId, "reviewerUserId", reviewerId, "approverUserId", approverId)
+                    );
+                }
+
+                // Revalidate all three actors are ACTIVE and still hold required persisted authorizations
+                requireActiveUserAndPermission(requesterId, "RELEASE_REQUEST", instrumentId, approverId);
+                if (!userInstitutionRepository.existsByUserIdAndInstitutionIdAndStatusAndRevokedAtIsNull(
+                        requesterId, inst.getInstitutionPkId(), "ACTIVE")) {
+                    throw blocked(HttpStatus.CONFLICT, "Conflict",
+                            "Requester no longer holds active membership for this institution",
+                            instrumentId, approverId, "REQUESTER_MEMBERSHIP_REVOKED");
+                }
+                requireActiveUserAndPermission(reviewerId, "RELEASE_REVIEW", instrumentId, approverId);
+                requireActiveUserAndPermission(approverId, "RELEASE_APPROVE", instrumentId, approverId);
+
+                Optional<FdrAttestationEntity> latestAttOpt = attestationRepository.findTopByInstrumentIdOrderByAsOfTsDesc(instrumentId);
+                boolean validAttestation = latestAttOpt.isPresent()
+                        && latestAttOpt.get().getAttestedStatus() != AttestedStatus.SUSPENDED
+                        && latestAttOpt.get().getAttestedStatus() != AttestedStatus.CLOSED;
+                List<DiscrepancyResponse> openDiscrepancies = discrepancySyncService.getOpenDiscrepancies(instrumentId);
+
+                if (!stateMachine.canRelease(inst.getLifecycleState(), validAttestation, openDiscrepancies.size())) {
+                    throw blocked(HttpStatus.CONFLICT, "Release Gate Failed",
+                            "Cannot release instrument: state=" + inst.getLifecycleState()
+                                    + ", validAttestation=" + validAttestation
+                                    + ", openDiscrepancies=" + openDiscrepancies.size(),
+                            instrumentId, approverId, "ATTESTATION_OR_DISCREPANCY_GATE_FAILED");
+                }
+
+                if (!releaseEvidenceService.hasValidVerifiedEvidence(instrumentId, inst.getInstitutionPkId())) {
+                    throw blocked(HttpStatus.CONFLICT, "Conflict",
+                            "Valid, non-revoked, non-expired bank release evidence is required",
+                            instrumentId, approverId, "MISSING_VERIFIED_BANK_EVIDENCE");
+                }
+
+                Instant now = Instant.now();
+                govCase.setApproverUserId(approverId);
+                govCase.setApprovalDecision(ReleaseDecisionType.APPROVED);
+                govCase.setApprovalReason(req.reason());
+                govCase.setDecidedAt(now);
+                govCase.setStatus(ReleaseGovernanceStatus.APPROVED);
+                governanceCaseRepository.save(govCase);
+
                 ReleaseApprovalEntity approval = new ReleaseApprovalEntity();
                 approval.setInstrumentId(instrumentId);
-                approval.setApproverId(actor.actorId());
-                approval.setDecision(ReleaseDecisionType.REJECTED);
+                approval.setApproverId(String.valueOf(approverId));
+                approval.setDecision(ReleaseDecisionType.APPROVED);
                 approval.setReason(req.reason());
                 releaseApprovalRepository.save(approval);
 
-                ledgerService.append(instrumentId, "RELEASE_REJECTED", Map.of(
-                        "actorId", actor.actorId(),
+                inst.setLifecycleState(LifecycleState.RELEASED);
+                instrumentRepository.save(inst);
+
+                ledgerService.append(instrumentId, "RELEASE_APPROVED", Map.of(
+                        "requesterUserId", requesterId,
+                        "reviewerUserId", reviewerId,
+                        "approverUserId", approverId,
                         "instrumentId", instrumentId,
-                        "reason", req.reason() == null ? "" : req.reason()
+                        "lifecycleState", LifecycleState.RELEASED.name()
                 ));
                 return toSummary(inst);
-            }
-            ledgerService.appendInNewTransaction(instrumentId, "RELEASE_BLOCKED", Map.of(
-                    "reason", "MISSING_GOVERNANCE_AND_EVIDENCE",
-                    "actorId", actor.actorId()
-            ));
-            throw new DomainException(
-                    HttpStatus.CONFLICT,
-                    "Release Gate Failed",
-                    "Release approval requires authenticated three-person governance and verified bank release evidence"
-            );
+            });
+        } catch (ReleaseBlockedException ex) {
+            recordReleaseBlockedAfterRollback(instrumentId, ex);
+            throw ex.domainException;
         }
-
-        UserEntity approver = requireActiveUser(principal.userId());
-        tenantAccessService.findInstrumentInScopeOrThrow(instrumentId, principal, session);
-        FdrInstrumentEntity inst = lockInstrumentOrThrow(instrumentId);
-
-        if (inst.getLifecycleState() != LifecycleState.RELEASE_REQUESTED) {
-            recordReleaseBlocked(instrumentId, approver.getId(), "INVALID_LIFECYCLE_STATE");
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Instrument must be in RELEASE_REQUESTED state");
-        }
-
-        ReleaseGovernanceCaseEntity govCase = governanceCaseRepository
-                .findTopByInstrumentIdOrderByIdDesc(instrumentId)
-                .orElseThrow(() -> {
-                    recordReleaseBlocked(instrumentId, approver.getId(), "MISSING_GOVERNANCE_CASE");
-                    return new DomainException(HttpStatus.CONFLICT, "Conflict", "No release governance case found for instrument");
-                });
-
-        if (req.decision() == ReleaseDecisionType.REJECTED) {
-            Instant now = Instant.now();
-            govCase.setApproverUserId(approver.getId());
-            govCase.setApprovalDecision(ReleaseDecisionType.REJECTED);
-            govCase.setApprovalReason(req.reason());
-            govCase.setDecidedAt(now);
-            govCase.setStatus(ReleaseGovernanceStatus.REJECTED);
-            governanceCaseRepository.save(govCase);
-
-            ReleaseApprovalEntity approval = new ReleaseApprovalEntity();
-            approval.setInstrumentId(instrumentId);
-            approval.setApproverId(String.valueOf(approver.getId()));
-            approval.setDecision(ReleaseDecisionType.REJECTED);
-            approval.setReason(req.reason());
-            releaseApprovalRepository.save(approval);
-
-            ledgerService.append(instrumentId, "RELEASE_REJECTED", Map.of(
-                    "approverUserId", approver.getId(),
-                    "instrumentId", instrumentId,
-                    "reason", req.reason() == null ? "" : req.reason()
-            ));
-            return toSummary(inst);
-        }
-
-        if (govCase.getStatus() != ReleaseGovernanceStatus.REVIEWED_APPROVED) {
-            recordReleaseBlocked(instrumentId, approver.getId(), "INDEPENDENT_REVIEW_NOT_APPROVED");
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Release requires an independent approved regulatory review before final decision");
-        }
-
-        Long requesterId = govCase.getRequesterUserId();
-        Long reviewerId = govCase.getReviewerUserId();
-        Long approverId = approver.getId();
-
-        if (requesterId == null || reviewerId == null) {
-            recordReleaseBlocked(instrumentId, approverId, "MISSING_ACTOR_IDENTITY");
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Requester and reviewer identities are required");
-        }
-
-        if (Objects.equals(requesterId, reviewerId)
-                || Objects.equals(requesterId, approverId)
-                || Objects.equals(reviewerId, approverId)) {
-            recordReleaseBlocked(instrumentId, approverId, "SOD_VIOLATION");
-            securityAuditService.recordSecurityEventInNewTx(
-                    approverId, "SOD_VIOLATION", "HIGH", "FDR_INSTRUMENT", String.valueOf(instrumentId),
-                    Map.of("requesterUserId", requesterId, "reviewerUserId", reviewerId, "approverUserId", approverId)
-            );
-            throw new DomainException(HttpStatus.FORBIDDEN, "Separation of Duties Violation",
-                    "Requester, reviewer, and approver must be three distinct active users");
-        }
-
-        // Revalidate all three actors are ACTIVE and still hold required persisted authorizations
-        requireActiveUserAndPermission(requesterId, "RELEASE_REQUEST", instrumentId, approverId);
-        if (!userInstitutionRepository.existsByUserIdAndInstitutionIdAndStatusAndRevokedAtIsNull(
-                requesterId, inst.getInstitutionPkId(), "ACTIVE")) {
-            recordReleaseBlocked(instrumentId, approverId, "REQUESTER_MEMBERSHIP_REVOKED");
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Requester no longer holds active membership for this institution");
-        }
-        requireActiveUserAndPermission(reviewerId, "RELEASE_REVIEW", instrumentId, approverId);
-        requireActiveUserAndPermission(approverId, "RELEASE_APPROVE", instrumentId, approverId);
-
-        Optional<FdrAttestationEntity> latestAttOpt = attestationRepository.findTopByInstrumentIdOrderByAsOfTsDesc(instrumentId);
-        boolean validAttestation = latestAttOpt.isPresent()
-                && latestAttOpt.get().getAttestedStatus() != AttestedStatus.SUSPENDED
-                && latestAttOpt.get().getAttestedStatus() != AttestedStatus.CLOSED;
-        List<DiscrepancyResponse> openDiscrepancies = discrepancySyncService.getOpenDiscrepancies(instrumentId);
-
-        if (!stateMachine.canRelease(inst.getLifecycleState(), validAttestation, openDiscrepancies.size())) {
-            recordReleaseBlocked(instrumentId, approverId, "ATTESTATION_OR_DISCREPANCY_GATE_FAILED");
-            throw new DomainException(
-                    HttpStatus.CONFLICT,
-                    "Release Gate Failed",
-                    "Cannot release instrument: state=" + inst.getLifecycleState()
-                            + ", validAttestation=" + validAttestation
-                            + ", openDiscrepancies=" + openDiscrepancies.size()
-            );
-        }
-
-        if (!releaseEvidenceService.hasValidVerifiedEvidence(instrumentId, inst.getInstitutionPkId())) {
-            recordReleaseBlocked(instrumentId, approverId, "MISSING_VERIFIED_BANK_EVIDENCE");
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Valid, non-revoked, non-expired bank release evidence is required");
-        }
-
-        Instant now = Instant.now();
-        govCase.setApproverUserId(approverId);
-        govCase.setApprovalDecision(ReleaseDecisionType.APPROVED);
-        govCase.setApprovalReason(req.reason());
-        govCase.setDecidedAt(now);
-        govCase.setStatus(ReleaseGovernanceStatus.APPROVED);
-        governanceCaseRepository.save(govCase);
-
-        ReleaseApprovalEntity approval = new ReleaseApprovalEntity();
-        approval.setInstrumentId(instrumentId);
-        approval.setApproverId(String.valueOf(approverId));
-        approval.setDecision(ReleaseDecisionType.APPROVED);
-        approval.setReason(req.reason());
-        releaseApprovalRepository.save(approval);
-
-        inst.setLifecycleState(LifecycleState.RELEASED);
-        instrumentRepository.save(inst);
-
-        ledgerService.append(instrumentId, "RELEASE_APPROVED", Map.of(
-                "requesterUserId", requesterId,
-                "reviewerUserId", reviewerId,
-                "approverUserId", approverId,
-                "instrumentId", instrumentId,
-                "lifecycleState", LifecycleState.RELEASED.name()
-        ));
-        return toSummary(inst);
     }
 
     private FdrInstrumentEntity lockInstrumentOrThrow(Long instrumentId) {
@@ -502,22 +526,69 @@ public class FdrService {
     private void requireActiveUserAndPermission(Long userId, String permissionCode, Long instrumentId, Long actorId) {
         Optional<UserEntity> userOpt = userRepository.findById(userId);
         if (userOpt.isEmpty() || userOpt.get().getStatus() != UserStatus.ACTIVE) {
-            recordReleaseBlocked(instrumentId, actorId, "ACTOR_NOT_ACTIVE_" + userId);
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Governance actor is no longer active");
+            throw blocked(HttpStatus.CONFLICT, "Conflict", "Governance actor is no longer active",
+                    instrumentId, actorId, "ACTOR_NOT_ACTIVE_" + userId);
         }
         List<String> perms = userRoleRepository.findActivePermissionCodesByUserId(userId);
         if (!perms.contains(permissionCode)) {
-            recordReleaseBlocked(instrumentId, actorId, "ACTOR_MISSING_PERMISSION_" + permissionCode);
-            throw new DomainException(HttpStatus.CONFLICT, "Conflict", "Governance actor no longer holds required permission: " + permissionCode);
+            throw blocked(HttpStatus.CONFLICT, "Conflict",
+                    "Governance actor no longer holds required permission: " + permissionCode,
+                    instrumentId, actorId, "ACTOR_MISSING_PERMISSION_" + permissionCode);
         }
     }
 
-    private void recordReleaseBlocked(Long instrumentId, Long actorId, String reason) {
-        ledgerService.appendInNewTransaction(instrumentId, "RELEASE_BLOCKED", Map.of(
-                "instrumentId", instrumentId,
-                "actorUserId", actorId != null ? actorId : 0L,
-                "reason", reason
-        ));
+    private ReleaseBlockedException blocked(
+            HttpStatus status,
+            String title,
+            String detail,
+            Long instrumentId,
+            Long actorId,
+            String reason
+    ) {
+        return new ReleaseBlockedException(
+                new DomainException(status, title, detail),
+                reason,
+                actorId,
+                Map.of("instrumentId", instrumentId, "actorUserId", actorId != null ? actorId : 0L, "reason", reason),
+                false,
+                null,
+                null
+        );
+    }
+
+    private void recordReleaseBlockedAfterRollback(Long instrumentId, ReleaseBlockedException ex) {
+        ledgerService.appendInNewTransaction(instrumentId, "RELEASE_BLOCKED", ex.ledgerPayload);
+        if (ex.sodViolation) {
+            securityAuditService.recordSecurityEventInNewTx(
+                    ex.actorUserId, "SOD_VIOLATION", "HIGH", "FDR_INSTRUMENT", String.valueOf(instrumentId),
+                    ex.sodDetails
+            );
+        }
+    }
+
+    private static final class ReleaseBlockedException extends RuntimeException {
+        private final DomainException domainException;
+        private final Long actorUserId;
+        private final Map<String, Object> ledgerPayload;
+        private final boolean sodViolation;
+        private final Map<String, Object> sodDetails;
+
+        private ReleaseBlockedException(
+                DomainException domainException,
+                String reason,
+                Long actorUserId,
+                Map<String, Object> ledgerPayload,
+                boolean sodViolation,
+                String ignoredStage,
+                Map<String, Object> sodDetails
+        ) {
+            super(reason, domainException);
+            this.domainException = domainException;
+            this.actorUserId = actorUserId;
+            this.ledgerPayload = ledgerPayload;
+            this.sodViolation = sodViolation;
+            this.sodDetails = sodDetails;
+        }
     }
 
     public FdrInstrumentEntity findInstrumentInScopeOrThrow(Long id, HttpSession session) {

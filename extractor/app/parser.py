@@ -97,43 +97,112 @@ class DeterministicTextParser(DocumentParser):
             return ExtractedField(value=None, confidence=0.25)
 
 
+DEFAULT_MAX_DECOMPRESSED_STREAM_BYTES = 2 * 1024 * 1024  # 2 MiB per PDF stream
+_DECOMPRESS_CHUNK_BYTES = 16 * 1024
+
+
+class PdfDecompressionError(ValueError):
+    """Raised when a compressed PDF stream is malformed, truncated, or exceeds resource limits."""
+
+
+class PdfDecompressionLimitError(PdfDecompressionError):
+    """Raised when a compressed PDF stream exceeds the configured decompressed byte limit."""
+
+
 class PdfTextParser(DocumentParser):
     """
     PDF-text parser that extracts text from uncompressed and FlateDecode PDF streams
-    using Python stdlib (zlib + regex) without external models or DB access.
+    using bounded Python stdlib (zlib.decompressobj + regex) without external models or DB access.
     """
 
     _STREAM_RE = re.compile(rb"stream\r?\n(.*?)\r?\nendstream", re.DOTALL)
     _PDF_LITERAL_RE = re.compile(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)")
 
-    def __init__(self) -> None:
+    def __init__(self, max_decompressed_bytes: Optional[int] = None) -> None:
         self._delegate = DeterministicTextParser()
+        env_limit = os.getenv("MAX_DECOMPRESSED_STREAM_BYTES")
+        resolved = max_decompressed_bytes if max_decompressed_bytes is not None else (
+            int(env_limit) if env_limit else DEFAULT_MAX_DECOMPRESSED_STREAM_BYTES
+        )
+        if resolved <= 0:
+            raise ValueError("max_decompressed_bytes must be positive")
+        self._max_decompressed_bytes = resolved
 
     def parse(self, instrument_id: int, filename: str, content: bytes) -> ExtractionResponse:
-        extracted = self._extract_pdf_text(content)
-        if not extracted.strip():
+        extracted, rejected_stream = self._extract_pdf_text(content)
+        if not extracted.strip() and not rejected_stream:
             extracted = content.decode("latin-1", errors="ignore")
         return self._delegate.parse_text(instrument_id, filename, extracted)
 
-    def _extract_pdf_text(self, content: bytes) -> str:
+    def _extract_pdf_text(self, content: bytes) -> tuple[str, bool]:
         chunks: list[str] = []
+        rejected = False
         for match in self._STREAM_RE.finditer(content):
             raw_stream = match.group(1)
-            decoded_bytes = self._try_decompress(raw_stream)
+            try:
+                decoded_bytes = self._try_decompress(raw_stream, self._max_decompressed_bytes)
+            except PdfDecompressionError:
+                rejected = True
+                continue
             text_block = decoded_bytes.decode("latin-1", errors="ignore")
             literals = self._PDF_LITERAL_RE.findall(text_block)
             if literals:
                 chunks.extend(lit.replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\") for lit in literals)
             else:
                 chunks.append(text_block)
-        return "\n".join(chunks)
+        return "\n".join(chunks), rejected
 
     @staticmethod
-    def _try_decompress(raw: bytes) -> bytes:
+    def _looks_like_zlib(raw: bytes) -> bool:
+        if len(raw) < 2:
+            return False
+        cmf, flg = raw[0], raw[1]
+        return (cmf & 0x0F) == 8 and ((cmf << 8) + flg) % 31 == 0
+
+    @classmethod
+    def _try_decompress(
+        cls,
+        raw: bytes,
+        max_bytes: int = DEFAULT_MAX_DECOMPRESSED_STREAM_BYTES,
+    ) -> bytes:
+        if not raw:
+            return b""
+        decomp = zlib.decompressobj()
+        out_chunks: list[bytes] = []
+        total = 0
         try:
-            return zlib.decompress(raw)
-        except zlib.error:
-            return raw
+            for offset in range(0, len(raw), _DECOMPRESS_CHUNK_BYTES):
+                chunk = raw[offset : offset + _DECOMPRESS_CHUNK_BYTES]
+                remaining = max_bytes - total
+                piece = decomp.decompress(chunk, remaining + 1)
+                total += len(piece)
+                if total > max_bytes or decomp.unconsumed_tail:
+                    raise PdfDecompressionLimitError(
+                        f"Decompressed PDF stream exceeds max allowed {max_bytes} bytes"
+                    )
+                if piece:
+                    out_chunks.append(piece)
+
+            if not decomp.eof:
+                raise PdfDecompressionError("Truncated or incomplete zlib stream")
+
+            tail = decomp.flush(max_bytes - total + 1)
+            total += len(tail)
+            if total > max_bytes:
+                raise PdfDecompressionLimitError(
+                    f"Decompressed PDF stream exceeds max allowed {max_bytes} bytes"
+                )
+            if tail:
+                out_chunks.append(tail)
+            return b"".join(out_chunks)
+        except zlib.error as exc:
+            if total == 0 and not cls._looks_like_zlib(raw):
+                if len(raw) > max_bytes:
+                    raise PdfDecompressionLimitError(
+                        f"Uncompressed PDF stream exceeds max allowed {max_bytes} bytes"
+                    ) from exc
+                return raw
+            raise PdfDecompressionError("Malformed or corrupted zlib stream") from exc
 
 
 def create_parser(mode: Optional[str] = None) -> DocumentParser:

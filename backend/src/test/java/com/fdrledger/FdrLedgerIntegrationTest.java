@@ -160,12 +160,23 @@ class FdrLedgerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lifecycleState").value("RELEASE_REQUESTED"));
 
+        long ledgerBeforeBlock = ledgerRepository.count();
+
         mockMvc.perform(post("/api/fdrs/{id}/release-decision", id)
                         .header("X-Demo-Role", "REGULATOR_APPROVER")
                         .header("X-Actor-Id", "reg-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new ReleaseDecisionRequest(ReleaseDecisionType.APPROVED, "try approve"))))
                 .andExpect(status().isConflict());
+
+        // Verify RELEASE_BLOCKED was committed after TX1 rollback without MySQL InnoDB lock-wait deadlock,
+        // and that the SHA-256 hash chain remains intact.
+        assertThat(ledgerRepository.count()).isEqualTo(ledgerBeforeBlock + 1);
+        assertThat(ledgerRepository.findTopByOrderByIdDesc().orElseThrow().getEventType()).isEqualTo("RELEASE_BLOCKED");
+
+        mockMvc.perform(get("/api/ledger/verify"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.valid").value(true));
     }
 
     @Test

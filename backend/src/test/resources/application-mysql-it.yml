@@ -9,6 +9,8 @@ spring:
     enabled: true
 
 fdr:
+  auth:
+    demo-enabled: true
   extractor:
     base-url: http://localhost:59999
     timeout-ms: 1000

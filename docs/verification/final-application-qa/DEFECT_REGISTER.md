@@ -1,0 +1,13 @@
+# Defect Register — Claim-Split FDR Ledger
+
+| ID | Severity | Component / Route | Description | Root Cause | Status |
+|---|---|---|---|---|---|
+| `DEF-01` | Medium (P2) | Frontend `/ledger` (`BANK_VERIFIER`) | `BANK_VERIFIER` saw `Audit Ledger & Verify` in sidebar and received `403` on background `/api/ledger/verify`. | `AppShell.tsx` and `App.tsx` included `BANK_VERIFIER` despite `V4__rbac_roles_permissions.sql` excluding `LEDGER_READ`/`LEDGER_VERIFY`. | **FIXED** (Sprint 13) |
+| `DEF-02` | Low (P3) | `/fdrs`, `/ledger` | Search inputs lacked explicit `aria-label` / `<label>`. | Inputs relied only on `placeholder`. | **FIXED** (Sprint 13) |
+| `DEF-03` | Low (P3) | `AppShell.tsx` (`390×844`, `360×800`) | Top-bar `Sign Out` button wrapped onto two lines on mobile. | Missing `whitespace-nowrap shrink-0`. | **FIXED** (Sprint 13) |
+| `DEF-04` | Low (P3) | `LoginPanel.tsx` (`Reset`, `Bootstrap`) | `Reset` and `Bootstrap` tabs lacked semantic `<h2>` headings. | Only `Accept Invite` had an `<h2>`. | **FIXED** (Sprint 13) |
+| `DEF-14-01` | Medium (P2) | Frontend `/ledger` (`SUPER_ADMIN`, `SECURITY_ADMIN`) | `SUPER_ADMIN` lacks `LEDGER_READ`/`LEDGER_VERIFY` and `SECURITY_ADMIN` lacks `LEDGER_READ` in `V4`, but UI exposed `/ledger` to both. | Frontend `canVerifyLedger` and `AppShell.tsx` included both roles. | **FIXED** (Sprint 15) |
+| `QA-DEF-01` | Low (P3) | `FdrDetailPage.tsx` (`DOCUMENTS` tab) | Upload UI only accepted/advertised `.pdf`, whereas `UploadValidator.java` supports PDF, PNG, and JPEG. | Hardcoded `accept="application/pdf,.pdf"` and PDF-only copy. | **FIXED** (Final QA) |
+| `QA-DEF-02` | Low (P3) | `FdrDetailPage.tsx` (`DOCUMENTS` tab) | Disabled upload button lacked `disabled:cursor-not-allowed` and explicit file-input `aria-label`. | Missing accessibility/cursor classes. | **FIXED** (Final QA) |
+| `QA-DEF-03` | Medium | `extractor/app/parser.py` (`PdfTextParser._try_decompress`) | `zlib.decompress(raw)` had no `max_length` cap against compressed PDF stream expansion (decompression bomb); no raster OCR engine for PNG/JPEG. | Unbounded `zlib.decompress` call; deterministic regex + PDF text stream parser only. | **FIXED (Decompression Bomb)** in Sprint 16 (`13/13` pytest); raster OCR remains out of scope |
+| `QA-DEF-04` | Medium | `backend/pom.xml`, `application-mysql-it.yml`, `FdrService.java` | `mvn -B test -Pmysql-it` failed on Docker `29.7.2` (`400`), missing `demo-enabled`, H2 test sweep, and `REQUIRES_NEW` InnoDB lock-wait deadlock. | Testcontainers API `< 1.40`, `mysql-it` config, and `FdrService.decideRelease` `X`-lock held across `REQUIRES_NEW`. | **FIXED** in Sprints 16–17 (`6/6` passed on MySQL `8.0.46`) |

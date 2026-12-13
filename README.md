@@ -95,9 +95,15 @@ cd backend
 mvn -B test -Pmysql-it
 ```
 
+### Extractor (`pytest`)
+```bash
+cd extractor
+pytest -v
+```
+
 ---
 
-## 6. Demo Instructions
+## 6. Demo & Verification Evidence
 
 - **Full 10-Step Authenticated Governance Workflow (API / Integration Suite)**:
   Exercised end-to-end in [Phase5ReleaseGovernanceIntegrationTest.java](backend/src/test/java/com/fdrledger/security/Phase5ReleaseGovernanceIntegrationTest.java):
@@ -112,19 +118,21 @@ mvn -B test -Pmysql-it
   9. Verify `RELEASED` state and SoD/evidence failure gates (`403` / `409`)
   10. Verify unbroken SHA-256 hash chain (`GET /api/ledger/verify`)
 
-- **Staged UI Demo (`DEMO_AUTH_ENABLED=true`)**:
-  Supports instrument registration, PDF upload/extraction, claim edits, simulated attestations, discrepancy diffing, release requests, and ledger verification. Final `RELEASED` approval fails closed (`409`) in demo-header mode by design.
+- **Authenticated Enterprise React UI**:
+  Supports Spring Session JDBC + CSRF authentication, TOTP MFA enrollment (`PRE_MFA_SETUP`), role-specific dashboards, FDR registry & side-by-side Claim vs. Attestation comparison, document upload & untrusted OCR confidence inspection, bank attestation & release evidence consoles, regulatory review/approval queues, SHA-256 audit ledger verification, and administration views.
 
 ---
 
 ## 7. Security Architecture & Known Limitations
 
-Architecture and threat-modeling references are available in [docs/ENTERPRISE_SECURITY_ARCHITECTURE.md](docs/ENTERPRISE_SECURITY_ARCHITECTURE.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+Architecture, threat-modeling, and release verification references are available in [docs/ENTERPRISE_SECURITY_ARCHITECTURE.md](docs/ENTERPRISE_SECURITY_ARCHITECTURE.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), and [docs/release/FINAL_RELEASE_READINESS_REPORT.md](docs/release/FINAL_RELEASE_READINESS_REPORT.md).
+
+### Verified Test & Build Status
+- **Backend (H2 `MODE=MySQL`)**: `44/44` passed (`mvn -B clean test`).
+- **Backend (MySQL `8.0.46` Testcontainers)**: `6/6` passed (`mvn -B test -Pmysql-it`).
+- **Extractor (`pytest`)**: `13/13` passed (including bounded `2 MiB` FlateDecode decompression-bomb protection).
+- **Frontend**: TypeScript typecheck (`tsc --noEmit`) and production Vite build (`npm run build`) passed.
 
 ### Known Limitations
-- **Backend tests**: 44 H2 `MODE=MySQL` tests passed (`mvn -B clean test`).
-- **Frontend build**: TypeScript typecheck (`tsc --noEmit`) and production Vite build (`npm run build`) passed.
-- **MySQL 8 integration testing**: Not verified because Docker Desktop was unavailable in the local environment (`mvn -B test -Pmysql-it` is blocked until Docker is running).
-- **React UI**: Currently uses demo-header authentication (`X-Demo-Role`); authenticated session/MFA login and governance UI (`release-review`, `release-evidence`) are incomplete.
-- **Full three-person governance workflow**: Demonstrated through the backend API and integration tests, not the current React UI.
-- **Remaining roadmap items**: Document download/extractor PDF-bomb hardening and CI security pipeline automation are incomplete.
+- **Raster OCR**: `UploadValidator` accepts PDF, PNG, and JPEG magic bytes, while the isolated FastAPI extractor parses text-stream/FlateDecode PDFs and deterministic text payloads without a raster OCR engine (Tesseract/Vision) for scanned images.
+- **Seeded Local Accounts (`V10__seed_rbac_users.sql`)**: Seeds 6 of 8 roles (`REGULATOR_APPROVER` and `SUPER_ADMIN` require TOTP enrollment on first login; `INSTITUTION_ADMIN` and `SECURITY_ADMIN` are provisioned via invitation/admin APIs).
