@@ -104,17 +104,32 @@ export default function App() {
 
   const loadWorkspaceData = useCallback(async () => {
     if (!isWorkspaceReady || !principal) return;
-    setDataLoading(true);
+    const canReadFdrs = principal.roles.some((r) =>
+      [
+        'INSTITUTION_USER',
+        'INSTITUTION_ADMIN',
+        'BANK_VERIFIER',
+        'REGULATOR_REVIEWER',
+        'REGULATOR_APPROVER',
+        'AUDITOR',
+      ].includes(r),
+    );
     setDataError(null);
-    try {
-      const list = await listInstruments();
-      setInstruments(list);
-    } catch (err) {
-      setDataError(
-        err instanceof Error ? err.message : 'Unable to load FDR instruments.',
-      );
+    if (canReadFdrs) {
+      setDataLoading(true);
+      try {
+        const list = await listInstruments();
+        setInstruments(list);
+      } catch (err) {
+        setDataError(
+          err instanceof Error ? err.message : 'Unable to load FDR instruments.',
+        );
+        setInstruments([]);
+      } finally {
+        setDataLoading(false);
+      }
+    } else {
       setInstruments([]);
-    } finally {
       setDataLoading(false);
     }
 
@@ -209,15 +224,39 @@ export default function App() {
           />
         );
       case 'fdrs':
+        if (
+          !hasAny(
+            'INSTITUTION_USER',
+            'INSTITUTION_ADMIN',
+            'BANK_VERIFIER',
+            'REGULATOR_REVIEWER',
+            'REGULATOR_APPROVER',
+            'AUDITOR',
+          )
+        ) {
+          return <PermissionDenied />;
+        }
         return (
           <FdrRegistryPage
             instruments={instruments}
-            canCreate={hasAny('INSTITUTION_USER', 'INSTITUTION_ADMIN')}
+            canCreate={hasAny('INSTITUTION_USER')}
             onNavigate={navigate}
             onRefresh={loadWorkspaceData}
           />
         );
       case 'fdr-detail':
+        if (
+          !hasAny(
+            'INSTITUTION_USER',
+            'INSTITUTION_ADMIN',
+            'BANK_VERIFIER',
+            'REGULATOR_REVIEWER',
+            'REGULATOR_APPROVER',
+            'AUDITOR',
+          )
+        ) {
+          return <PermissionDenied />;
+        }
         return (
           <FdrDetailPage
             instrumentId={route.id}

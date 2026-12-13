@@ -10,3 +10,8 @@ frontend/node_modules/
 frontend/dist/
 *.tsbuildinfo
 eval/data/
+certs/
+*.pem
+*.key
+*.crt
+backups/

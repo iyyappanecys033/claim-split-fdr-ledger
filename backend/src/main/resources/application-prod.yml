@@ -1,5 +1,6 @@
 server:
   shutdown: graceful
+  forward-headers-strategy: native
   servlet:
     session:
       timeout: 30m
@@ -21,6 +22,9 @@ spring:
     open-in-view: false
   flyway:
     enabled: true
+    url: ${FLYWAY_DB_URL:${DB_URL}}
+    user: ${FLYWAY_DB_USER}
+    password: ${FLYWAY_DB_PASSWORD}
   session:
     jdbc:
       initialize-schema: never
