@@ -71,7 +71,14 @@ export const AppShell: React.FC<Props> = ({
           route: { page: 'fdrs' },
           matchPages: ['fdrs', 'fdr-detail'],
           icon: <DocumentIcon className="w-4 h-4 shrink-0" />,
-          visible: true,
+          visible: hasAny(
+            'INSTITUTION_USER',
+            'INSTITUTION_ADMIN',
+            'BANK_VERIFIER',
+            'REGULATOR_REVIEWER',
+            'REGULATOR_APPROVER',
+            'AUDITOR',
+          ),
         },
         {
           label: 'Discrepancies',

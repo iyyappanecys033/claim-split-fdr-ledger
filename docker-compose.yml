@@ -5,6 +5,9 @@ networks:
   edge:
     driver: bridge
 
+volumes:
+  fdr_mysql_data:
+
 services:
   mysql:
     image: mysql:8.0
@@ -12,11 +15,16 @@ services:
       - internal
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-fdr_ledger}
-      MYSQL_USER: ${DB_USER}
-      MYSQL_PASSWORD: ${DB_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      FLYWAY_DB_USER: ${FLYWAY_DB_USER:-fdr_migrator}
+      FLYWAY_DB_PASSWORD: ${FLYWAY_DB_PASSWORD}
+      DB_USER: ${DB_USER:-fdr_app_rw}
+      DB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - fdr_mysql_data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysqladmin ping -h 127.0.0.1 -u root"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -48,16 +56,16 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
       DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-fdr_ledger}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-      DB_USER: ${DB_USER}
+      DB_USER: ${DB_USER:-fdr_app_rw}
       DB_PASSWORD: ${DB_PASSWORD}
+      FLYWAY_DB_USER: ${FLYWAY_DB_USER:-fdr_migrator}
+      FLYWAY_DB_PASSWORD: ${FLYWAY_DB_PASSWORD}
       EXTRACTOR_BASE_URL: http://extractor:8001
       ATTESTATION_HMAC_SECRET: ${ATTESTATION_HMAC_SECRET}
       MFA_ENCRYPTION_KEY_B64: ${MFA_ENCRYPTION_KEY_B64}
       BOOTSTRAP_ENABLED: ${BOOTSTRAP_ENABLED:-false}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
       DEMO_AUTH_ENABLED: ${DEMO_AUTH_ENABLED:-false}
-    ports:
-      - "8080:8080"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health >/dev/null || exit 1"]
       interval: 10s
@@ -76,3 +84,11 @@ services:
         condition: service_healthy
     ports:
       - "80:8080"
+      - "443:8443"
+    volumes:
+      - ${TLS_CERTS_DIR:-./certs}:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6

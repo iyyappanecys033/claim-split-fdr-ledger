@@ -1,0 +1,216 @@
+name: Claim-Split FDR Ledger CI & DevSecOps
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "feature/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (Typecheck, Build, Audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  backend-h2:
+    name: Backend H2 Regression (Unit, Security, Flyway)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B clean test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-h2-surefire-reports
+          path: backend/target/surefire-reports/
+
+  backend-mysql-it:
+    name: Backend MySQL 8 Integration (Testcontainers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B test -Pmysql-it
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-mysql-surefire-reports
+          path: backend/target/surefire-reports/
+
+  extractor:
+    name: Python Extractor & PDF Security Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: extractor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-cache-dir -r requirements.txt
+          .venv/bin/python -m pytest -v --junitxml=pytest-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: extractor-pytest-results
+          path: extractor/pytest-results.xml
+
+  db-security-gates:
+    name: MySQL 8 Least-Privilege & Config Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: fdr_ledger
+          MYSQL_ROOT_PASSWORD: ci-ephemeral-root-pass
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-ephemeral-root-pass"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify prod config DB separation & ddl-auto validate
+        run: |
+          grep -q "ddl-auto: validate" backend/src/main/resources/application-prod.yml
+          grep -q "user: \${FLYWAY_DB_USER}" backend/src/main/resources/application-prod.yml
+          grep -q "username: \${DB_USER}" backend/src/main/resources/application-prod.yml
+      - name: Provision & verify least-privilege grants on MySQL 8
+        env:
+          MYSQL_DATABASE: fdr_ledger
+          MYSQL_ROOT_PASSWORD: ci-ephemeral-root-pass
+          FLYWAY_DB_USER: fdr_migrator
+          FLYWAY_DB_PASSWORD: ci-ephemeral-migrator-pass
+          DB_USER: fdr_app_rw
+          DB_PASSWORD: ci-ephemeral-runtime-pass
+        run: |
+          MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -h 127.0.0.1 -u root -e "SELECT 1;"
+          sed 's/mysql -u root/mysql -h 127.0.0.1 -u root/' docker/mysql/init/01-init-least-privilege.sh | sh
+          MYSQL_PWD="$FLYWAY_DB_PASSWORD" mysql -h 127.0.0.1 -u "$FLYWAY_DB_USER" "$MYSQL_DATABASE" -e "CREATE TABLE _ci_chk (id INT PRIMARY KEY); DROP TABLE _ci_chk;"
+          if MYSQL_PWD="$DB_PASSWORD" mysql -h 127.0.0.1 -u "$DB_USER" "$MYSQL_DATABASE" -e "CREATE TABLE _ci_evil (id INT);" 2>/dev/null; then
+            echo "ERROR: Runtime user fdr_app_rw unexpectedly allowed CREATE TABLE!" >&2
+            exit 1
+          fi
+          if MYSQL_PWD="$DB_PASSWORD" mysql -h 127.0.0.1 -u "$DB_USER" "$MYSQL_DATABASE" -e "CREATE USER 'rogue'@'%' IDENTIFIED BY 'x';" 2>/dev/null; then
+            echo "ERROR: Runtime user fdr_app_rw unexpectedly allowed CREATE USER!" >&2
+            exit 1
+          fi
+
+  secret-and-config-scan:
+    name: Secret & Tracked File Hygiene Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject tracked env/key/cert files
+        run: |
+          if git ls-files | grep -E '(\.env$|\.pem$|\.key$|\.crt$|^certs/|^backups/)'; then
+            echo "ERROR: Sensitive file tracked in Git!" >&2
+            exit 1
+          fi
+      - name: Scan repository for secret patterns
+        run: |
+          if git grep -nE '(BEGIN (RSA |EC )?PRIVATE KEY|ghp_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|sk_live_[A-Za-z0-9]+)' -- ':!.github/workflows/ci-devsecops.yml'; then
+            echo "ERROR: Secret pattern detected!" >&2
+            exit 1
+          fi
+
+  docker-builds:
+    name: Docker Image & Compose Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml syntax
+        env:
+          DB_PASSWORD: ci-placeholder-db
+          MYSQL_ROOT_PASSWORD: ci-placeholder-root
+          FLYWAY_DB_PASSWORD: ci-placeholder-mig
+          ATTESTATION_HMAC_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          MFA_ENCRYPTION_KEY_B64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+          CORS_ALLOWED_ORIGINS: https://localhost
+        run: docker compose config -q
+      - name: Build frontend, backend, and extractor images (no push)
+        run: |
+          docker build -t fdr-frontend:ci ./frontend
+          docker build -t fdr-backend:ci ./backend
+          docker build -t fdr-extractor:ci ./extractor
+
+  verification-gate:
+    name: Final CI Verification Gate
+    runs-on: ubuntu-latest
+    needs:
+      - frontend
+      - backend-h2
+      - backend-mysql-it
+      - extractor
+      - db-security-gates
+      - secret-and-config-scan
+      - docker-builds
+    if: always()
+    steps:
+      - name: Enforce all required jobs passed
+        run: |
+          for res in \
+            "${{ needs.frontend.result }}" \
+            "${{ needs.backend-h2.result }}" \
+            "${{ needs.backend-mysql-it.result }}" \
+            "${{ needs.extractor.result }}" \
+            "${{ needs.db-security-gates.result }}" \
+            "${{ needs.secret-and-config-scan.result }}" \
+            "${{ needs.docker-builds.result }}"; do
+            if [ "$res" != "success" ]; then
+              echo "Required CI job did not succeed (result=$res)" >&2
+              exit 1
+            fi
+          done
+          echo "ALL_REQUIRED_CI_JOBS_PASSED"
