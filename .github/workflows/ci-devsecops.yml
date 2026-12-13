@@ -93,7 +93,7 @@ jobs:
       - run: |
           python -m venv .venv
           .venv/bin/pip install --no-cache-dir -r requirements.txt
-          .venv/bin/pytest -v --junitxml=pytest-results.xml
+          .venv/bin/python -m pytest -v --junitxml=pytest-results.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
